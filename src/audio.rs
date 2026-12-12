@@ -334,9 +334,11 @@ async fn audio_filter(
         crate::permissions::screen_allowed(),
         "Screen Recording permission is not granted"
     );
-    let content = AsyncSCShareableContent::get()
-        .await
-        .map_err(|e| anyhow::anyhow!("SCShareableContent for audio: {e:?}"))?;
+    let content = AsyncSCShareableContent::get().await.map_err(|e| {
+        crate::capture::screen_recording_denied(anyhow::anyhow!(
+            "SCShareableContent for audio: {e:?}"
+        ))
+    })?;
     let displays = content.displays();
     // Bind to the SAME display the video path captures. With --detach-primary /
     // --capture-primary the physical primary is disabled/captured once a client

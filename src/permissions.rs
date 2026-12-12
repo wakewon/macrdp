@@ -127,6 +127,13 @@ impl Status {
         }
     }
 
+    /// The system preflight can stay true after ScreenCaptureKit has
+    /// rejected this process. Keep that denial visible until relaunch.
+    fn capture_rejected(&mut self) {
+        self.grants.screen = false;
+        self.restart_needed = true;
+    }
+
     fn observe(
         &mut self,
         initial: Access,
@@ -182,19 +189,20 @@ fn read_file(path: &Path) -> io::Result<(Vec<u8>, SystemTime)> {
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)?;
     let meta = file.metadata()?;
-    if !meta.is_file() || !trusted(&meta) || meta.nlink() != 1 || meta.len() > MAX_FILE_BYTES {
+    if !meta.is_file() || !trusted(&meta) || meta.nlink() != 1 {
         return Err(io::Error::other("unsafe permissions file"));
     }
     let mut data = Vec::new();
     file.take(MAX_FILE_BYTES + 1).read_to_end(&mut data)?;
     if data.len() as u64 > MAX_FILE_BYTES {
-        return Err(io::Error::other("oversized permissions file"));
+        return Err(io::Error::from(io::ErrorKind::InvalidData));
     }
     Ok((data, meta.modified()?))
 }
 
 fn publish(dir: &Path, status: &Status) -> io::Result<()> {
     check_directory(dir)?;
+    let bytes = serde_json::to_vec(status)?;
     let mut nonce = [0_u8; 8];
     getrandom::getrandom(&mut nonce).map_err(|_| io::Error::other("no randomness"))?;
     let tmp = dir.join(format!(
@@ -206,11 +214,9 @@ fn publish(dir: &Path, status: &Status) -> io::Result<()> {
         .write(true)
         .mode(0o600)
         .open(&tmp)?;
-    let result = (|| {
-        serde_json::to_writer(&mut f, status)?;
-        f.write_all(b"\n")?;
-        fs::rename(&tmp, dir.join(STATUS))
-    })();
+    let result = f
+        .write_all(&bytes)
+        .and_then(|_| fs::rename(&tmp, dir.join(STATUS)));
     if result.is_err() {
         let _ = fs::remove_file(tmp);
     }
@@ -219,21 +225,22 @@ fn publish(dir: &Path, status: &Status) -> io::Result<()> {
 
 fn load_reminders(dir: &Path) -> io::Result<Reminders> {
     match read_file(&dir.join(STATUS)) {
-        Ok((data, _)) => match serde_json::from_slice::<Status>(&data) {
-            Ok(snapshot) => Ok(snapshot.reminders),
-            // An interrupted migration must not disable manual setup or
-            // re-arm all startup prompts. Retry only on the next day.
-            Err(_) => {
-                let now = timestamp().saturating_sub(RETRY_INTERVAL);
-                Ok(Reminders {
-                    screen: Some(now),
-                    accessibility: Some(now),
-                })
+        Ok((data, _)) => {
+            if let Ok(previous) = serde_json::from_slice::<Status>(&data) {
+                return Ok(previous.reminders);
             }
-        },
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Reminders::default()),
-        Err(e) => Err(e),
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Reminders::default()),
+        Err(e) if e.kind() == io::ErrorKind::InvalidData => {}
+        Err(e) => return Err(e),
     }
+    // Repair malformed snapshots on publication. Suppress the automatic
+    // dialog for one day but leave explicit requests available immediately.
+    let then = timestamp().saturating_sub(RETRY_INTERVAL);
+    Ok(Reminders {
+        screen: Some(then),
+        accessibility: Some(then),
+    })
 }
 
 struct Inbox {
@@ -284,8 +291,17 @@ impl Inbox {
 }
 
 #[cfg(target_os = "macos")]
+static CAPTURE_REJECTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(target_os = "macos")]
+pub fn record_capture_rejection() {
+    CAPTURE_REJECTED.store(true, std::sync::atomic::Ordering::Release);
+}
+
+#[cfg(target_os = "macos")]
 pub fn screen_allowed() -> bool {
-    core_graphics::access::ScreenCaptureAccess.preflight()
+    !CAPTURE_REJECTED.load(std::sync::atomic::Ordering::Acquire)
+        && core_graphics::access::ScreenCaptureAccess.preflight()
 }
 
 #[cfg(target_os = "macos")]
@@ -322,12 +338,12 @@ pub fn start() {
     if initial.screen {
         tracing::info!("Screen Recording permission already granted");
     } else {
-        tracing::warn!("Screen Recording permission NOT granted. Open Getting Started in macrdp Controller to configure macrdp.app.");
+        tracing::warn!("Screen Recording permission NOT granted. Open Setup Guide in macrdp Controller to configure macrdp.app.");
     }
     if initial.accessibility {
         tracing::info!("Accessibility permission already granted");
     } else {
-        tracing::warn!("Accessibility permission NOT granted. Open Getting Started in macrdp Controller to enable keyboard and mouse input.");
+        tracing::warn!("Accessibility permission NOT granted. Open Setup Guide in macrdp Controller to enable keyboard and mouse input.");
     }
 
     // Keep requests off the RDP runtime. A system dialog can remain open
@@ -354,14 +370,27 @@ fn monitor(initial: Access) -> anyhow::Result<()> {
     }
     loop {
         std::thread::sleep(Duration::from_secs(1));
-        if let Some(request) = inbox.take(&dir) {
-            let action = status.observe(initial, probe(), Some(request), timestamp());
-            // A failed write must never cause an unrecorded prompt.
-            if let Err(error) = publish(&dir, &status) {
-                tracing::warn!(%error, "could not report current permissions");
-            } else if let Some(action) = action {
-                prompt(action);
-            }
+        let request = inbox.take(&dir);
+        let rejected = CAPTURE_REJECTED.load(std::sync::atomic::Ordering::Acquire);
+        if request.is_none() && !(rejected && status.grants.screen) {
+            continue;
+        }
+        let action = if request.is_some() {
+            status.observe(initial, probe(), request, timestamp())
+        } else {
+            // A real capture error is a status update, never a startup or
+            // an implicit request for another system prompt.
+            status.checked_at = timestamp();
+            None
+        };
+        if rejected {
+            status.capture_rejected();
+        }
+        // A failed write must never cause an unrecorded prompt.
+        if let Err(error) = publish(&dir, &status) {
+            tracing::warn!(%error, "could not report current permissions");
+        } else if let Some(action) = action {
+            prompt(action);
         }
     }
 }
@@ -384,6 +413,20 @@ mod tests {
             .create(home.join("Library/Application Support"))
             .unwrap();
         home
+    }
+
+    #[test]
+    fn capture_rejection_overrides_a_stale_preflight_without_prompting() {
+        let granted = Access {
+            screen: true,
+            accessibility: true,
+        };
+        let mut status = Status::new(granted, Reminders::default());
+        status.capture_rejected();
+        assert!(!status.grants.screen);
+        assert!(status.grants.accessibility);
+        assert!(status.restart_needed);
+        assert!(status.reminders.screen.is_none());
     }
 
     #[test]
@@ -466,6 +509,8 @@ mod tests {
         };
         let pid = std::process::id();
         let mut inbox = Inbox::new();
+        // Some filesystems coarsen modification times below clock precision.
+        inbox.started -= Duration::from_secs(1);
         let write = |id: &str, pid: u32| {
             let tmp = dir.join("write.tmp");
             fs::write(&tmp, json(id, pid)).unwrap();
@@ -477,7 +522,9 @@ mod tests {
         write("not a uuid", pid);
         assert!(inbox.take(&dir).is_none());
         write(UUID, pid);
-        fs::File::open(&path)
+        OpenOptions::new()
+            .write(true)
+            .open(&path)
             .unwrap()
             .set_modified(UNIX_EPOCH + Duration::from_secs(60))
             .unwrap();
@@ -503,6 +550,26 @@ mod tests {
         assert_eq!(fields["accessibility"], true);
         assert_eq!(fields["restartNeeded"], true);
         assert_eq!(fs::metadata(&dest).unwrap().mode() & 0o777, 0o600);
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn repairs_a_damaged_snapshot_without_prompting() {
+        let home = test_dir("repair");
+        let dir = home.join("Library/Application Support/macrdp");
+        prepare(&dir).unwrap();
+        let previous = dir.join(STATUS);
+        fs::write(&previous, b"{").unwrap();
+        fs::set_permissions(&previous, fs::Permissions::from_mode(0o600)).unwrap();
+        let missing = Access::default();
+        let mut status = Status::new(missing, load_reminders(&dir).unwrap());
+        assert_eq!(status.observe(missing, missing, None, timestamp()), None);
+        publish(&dir, &status).unwrap();
+        let mut saved = load_reminders(&dir).unwrap();
+        assert_eq!(
+            saved.update(missing, Some(Action::Screen), timestamp()),
+            Some(Action::Screen)
+        );
         fs::remove_dir_all(home).unwrap();
     }
 

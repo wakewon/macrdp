@@ -56,10 +56,11 @@ impl std::fmt::Display for ScreenRecordingDenied {
 /// while ScreenCaptureKit fails with "The user declined TCCs for application,
 /// window, display capture". screencapturekit gives only that text, no code.
 #[cfg(target_os = "macos")]
-fn screen_recording_denied(error: anyhow::Error) -> anyhow::Error {
-    use core_graphics::access::ScreenCaptureAccess;
-    let granted = ScreenCaptureAccess.preflight() && !declined_tcc(&error);
-    with_start_reason(error, granted)
+pub(crate) fn screen_recording_denied(error: anyhow::Error) -> anyhow::Error {
+    if declined_tcc(&error) {
+        crate::permissions::record_capture_rejection();
+    }
+    with_start_reason(error, crate::permissions::screen_allowed())
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -889,14 +890,25 @@ pub async fn primary_display_size() -> Result<Option<(u16, u16)>> {
         use anyhow::{anyhow, Context};
         use screencapturekit::async_api::AsyncSCShareableContent;
 
-        if !crate::permissions::screen_allowed() {
+        let fallback = || {
             let size = core_graphics::display::CGDisplay::main().bounds().size;
-            return Ok((size.width > 0.0 && size.height > 0.0)
-                .then_some((size.width as u16, size.height as u16)));
+            (size.width > 0.0 && size.height > 0.0)
+                .then_some((size.width as u16, size.height as u16))
+        };
+        if !crate::permissions::screen_allowed() {
+            return Ok(fallback());
         }
-        let content = AsyncSCShareableContent::get().await.map_err(|e| {
-            anyhow!("AsyncSCShareableContent::get failed (Screen Recording permission?): {e:?}")
-        })?;
+        let content = match AsyncSCShareableContent::get().await {
+            Ok(content) => content,
+            Err(e) => {
+                let error =
+                    screen_recording_denied(anyhow!("AsyncSCShareableContent::get failed: {e:?}"));
+                if error.is::<ScreenRecordingDenied>() {
+                    return Ok(fallback());
+                }
+                return Err(error);
+            }
+        };
         let displays = content.displays();
         let ids: Vec<u32> = displays.iter().map(|d| d.display_id()).collect();
         let main_id = core_graphics::display::CGDisplay::main().id;
@@ -3103,12 +3115,22 @@ pub(crate) mod macos {
 
         /// Waits for the display of a capture SCK stopped to come back (a
         /// display sleep removes it until wake), then captures it again.
-        async fn reopen_stream(&mut self) {
+        async fn reopen_stream(&mut self) -> Result<()> {
             let started = Instant::now();
             loop {
                 tokio::time::sleep(Duration::from_millis(500)).await;
-                let Ok(content) = AsyncSCShareableContent::get().await else {
-                    continue;
+                if !crate::permissions::screen_allowed() {
+                    return Err(anyhow!(ScreenRecordingDenied));
+                }
+                let content = match AsyncSCShareableContent::get().await {
+                    Ok(content) => content,
+                    Err(e) => {
+                        let error = screen_recording_denied(anyhow!("reopening capture: {e:?}"));
+                        if error.is::<ScreenRecordingDenied>() {
+                            return Err(error);
+                        }
+                        continue;
+                    }
                 };
                 let displays = content.displays();
                 let id = if self.follows_virtual_display {
@@ -3149,9 +3171,15 @@ pub(crate) mod macos {
                             after_ms = started.elapsed().as_millis() as u64,
                             "SCK capture reopened"
                         );
-                        return;
+                        return Ok(());
                     }
-                    Err(e) => tracing::debug!(error = ?e, "reopening the SCK capture failed"),
+                    Err(e) => {
+                        let error = screen_recording_denied(anyhow!("reopening capture: {e:?}"));
+                        if error.is::<ScreenRecordingDenied>() {
+                            return Err(error);
+                        }
+                        tracing::debug!(?error, "reopening the SCK capture failed");
+                    }
                 }
             }
         }
@@ -3625,7 +3653,7 @@ pub(crate) mod macos {
                     }
                 };
                 let Some((sample, lost)) = sample else {
-                    self.reopen_stream().await;
+                    self.reopen_stream().await?;
                     continue;
                 };
                 self.lost_damage.absorb(lost);
