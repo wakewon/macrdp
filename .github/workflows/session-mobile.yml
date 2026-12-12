@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: mobile-preview-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -81,6 +81,14 @@ jobs:
           cargo fmt --all -- --check
           cargo test --locked
           cargo test --locked progressive -- --nocapture
+
+      # WindowServer smoke test on a disposable GitHub-hosted Mac only.
+      # No RDP service, capture grants or changes to the developer's Mac.
+      - name: Check real virtual display rotation, release and ColorSync reuse
+        if: matrix.task == 'test' && runner.environment == 'github-hosted'
+        run: |
+          cargo test --locked session_display_windowserver_cycles -- --ignored --nocapture --test-threads=1
+          cargo test --locked stable_identity_is_exclusive_and_reused_live -- --ignored --nocapture --test-threads=1
 
       # The tray build also compiles the HUD and shield helpers. Both scripts
       # copy only to the runner's staging directory. No LaunchAgent is loaded.
