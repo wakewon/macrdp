@@ -880,16 +880,20 @@ impl std::error::Error for DisplayMissing {}
 
 /// Look up the primary display's pixel dimensions via ScreenCaptureKit.
 ///
-/// Returns `None` on non-macOS targets so the caller can fall back to a stub
-/// default. On macOS, failures surface as `Err` because they almost always
-/// mean Screen Recording permission is missing — that's a setup problem the
-/// user needs to see, not silently paper over.
+/// Without Screen Recording, use the main display's logical bounds. Querying
+/// SCK here could trigger another prompt and make launchd restart the server
+/// on denial, before the controller could even finish guiding the user.
 pub async fn primary_display_size() -> Result<Option<(u16, u16)>> {
     #[cfg(target_os = "macos")]
     {
         use anyhow::{anyhow, Context};
         use screencapturekit::async_api::AsyncSCShareableContent;
 
+        if !crate::permissions::screen_allowed() {
+            let size = core_graphics::display::CGDisplay::main().bounds().size;
+            return Ok((size.width > 0.0 && size.height > 0.0)
+                .then_some((size.width as u16, size.height as u16)));
+        }
         let content = AsyncSCShareableContent::get().await.map_err(|e| {
             anyhow!("AsyncSCShareableContent::get failed (Screen Recording permission?): {e:?}")
         })?;
@@ -1794,6 +1798,12 @@ impl CaptureDisplay {
     /// The slow part of `updates()`: wake the displays, bring the virtual
     /// display(s) to the session's layout, start capture.
     async fn setup_updates(&mut self) -> Result<Box<dyn RdpServerDisplayUpdates + Send>> {
+        // Reconnecting clients must not repeatedly request permission via SCK
+        // (or disturb the local layout for a session we cannot capture).
+        #[cfg(target_os = "macos")]
+        if !crate::permissions::screen_allowed() {
+            return Err(anyhow::anyhow!(ScreenRecordingDenied));
+        }
         // With the displays asleep ScreenCaptureKit lists none, so wake them
         // first (only when asleep). The wait polls with thread::sleep; keep it
         // off the task that also carries input and audio.

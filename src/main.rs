@@ -45,6 +45,8 @@ mod monitor_layout;
 mod multi_monitor;
 mod multitransport;
 #[cfg(any(target_os = "macos", test))]
+mod permissions;
+#[cfg(any(target_os = "macos", test))]
 mod progressive;
 mod proxy_v2;
 mod rdpdr;
@@ -107,7 +109,7 @@ use x509_cert::Certificate;
 use zeroize::Zeroizing;
 
 use crate::capture::{primary_display_size, CaptureDisplay};
-use crate::input::{ensure_accessibility_access, MacInputHandler};
+use crate::input::MacInputHandler;
 
 const FALLBACK_WIDTH: u16 = 1280;
 const FALLBACK_HEIGHT: u16 = 720;
@@ -184,24 +186,6 @@ fn primary_backing_size() -> Option<(u16, u16)> {
 #[cfg(not(target_os = "macos"))]
 fn primary_screen_geometry() -> ((f64, f64), (f64, f64)) {
     ((0.0, 0.0), (0.0, 0.0))
-}
-
-#[cfg(target_os = "macos")]
-fn ensure_screen_recording_access() {
-    use core_graphics::access::ScreenCaptureAccess;
-    let tcc = ScreenCaptureAccess;
-    if tcc.preflight() {
-        info!("Screen Recording permission already granted");
-        return;
-    }
-    warn!(
-        "Screen Recording permission NOT granted. macrdp will appear in \
-         System Settings → Privacy & Security → Screen Recording. Enable it, \
-         then RESTART macrdp (TCC grants only take effect on next launch)."
-    );
-    // request() registers the binary with TCC and opens the prompt; the
-    // returned bool reflects current state, which is still false on first run.
-    let _ = tcc.request();
 }
 
 #[derive(Parser, Debug)]
@@ -3672,17 +3656,7 @@ async fn async_main() -> Result<()> {
         if !args.allow_sleep {
             prevent_sleep();
         }
-        ensure_screen_recording_access();
-        if !ensure_accessibility_access() {
-            warn!(
-                "Accessibility permission NOT granted. macrdp will appear in \
-                 System Settings → Privacy & Security → Accessibility. Enable \
-                 it, then RESTART macrdp. Without it, keyboard/mouse input \
-                 from RDP clients is silently dropped."
-            );
-        } else {
-            info!("Accessibility permission already granted");
-        }
+        permissions::start();
     }
     #[cfg(not(target_os = "macos"))]
     tracing::warn!("Built for a non-macOS target — capture is a static-rectangle stub.");

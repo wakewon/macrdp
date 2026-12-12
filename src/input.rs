@@ -5304,10 +5304,10 @@ mod macos {
     }
 }
 
-/// Probe whether this process has Accessibility (AX) permission, prompting if
-/// not. Without it, posted CGEvents are silently dropped by the WindowServer.
+/// Only explicit requests should present the system Accessibility dialog.
+/// A passive check uses the no-options API and never asks for permission.
 #[cfg(target_os = "macos")]
-pub fn ensure_accessibility_access() -> bool {
+pub fn accessibility_access(prompt: bool) -> bool {
     use core_foundation::base::TCFType;
     use core_foundation::boolean::CFBoolean;
     use core_foundation::dictionary::CFDictionary;
@@ -5316,7 +5316,12 @@ pub fn ensure_accessibility_access() -> bool {
 
     #[link(name = "ApplicationServices", kind = "framework")]
     extern "C" {
+        fn AXIsProcessTrusted() -> bool;
         fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
+    }
+
+    if !prompt {
+        return unsafe { AXIsProcessTrusted() };
     }
 
     // kAXTrustedCheckOptionPrompt — passing true makes macOS surface the
@@ -5325,9 +5330,4 @@ pub fn ensure_accessibility_access() -> bool {
     let value = CFBoolean::true_value();
     let opts = CFDictionary::from_CFType_pairs(&[(key, value)]);
     unsafe { AXIsProcessTrustedWithOptions(opts.as_concrete_TypeRef().cast()) }
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn ensure_accessibility_access() -> bool {
-    true
 }
