@@ -1,0 +1,103 @@
+name: Session display and mobile preview
+
+on:
+  push:
+    branches: [codex/session-display-mobile]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: session-mobile-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  CARGO_NET_RETRY: '10'
+  RUSTFLAGS: '-D warnings'
+  RUST_BACKTRACE: '1'
+
+jobs:
+  macos:
+    if: github.repository == 'wakewon/macrdp'
+    name: ${{ matrix.task }} (macOS arm64)
+    runs-on: macos-15
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [test, package]
+    steps:
+      - uses: step-security/harden-runner@9af89fc71515a100421586dfdb3dc9c984fbf411 # v2.19.4
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Check Apple Silicon runner and IronRDP pin
+        run: |
+          test "$(uname -m)" = arm64
+          scripts/check-ironrdp-pin.sh
+      - uses: actions-rust-lang/setup-rust-toolchain@46268bd060767258de96ed93c1251119784f2ab6 # v1.16.1
+        with:
+          toolchain: '1.95.0'
+          components: rustfmt
+          cache: false
+      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+        with:
+          key: session-mobile-${{ matrix.task }}
+          workspaces: |
+            .
+            ifd-handler
+
+      - name: Check formatting and run macOS tests
+        if: matrix.task == 'test'
+        run: |
+          cargo fmt --all -- --check
+          cargo test --locked
+
+      # The tray build also compiles the HUD and shield helpers. Both scripts
+      # copy only to the runner's staging directory. No LaunchAgent is loaded.
+      - name: Build and sign the preview apps
+        if: matrix.task == 'package'
+        env:
+          APP_DIR: ${{ runner.temp }}/preview
+          CODESIGN_IDENTITY: '-'
+        run: |
+          cargo build --release --locked
+          cargo build --release --locked --manifest-path ifd-handler/Cargo.toml
+          gui/make-tray-app.sh
+          SKIP_BUILD=1 packaging/make-app.sh
+          resources="$APP_DIR/macrdp.app/Contents/Resources"
+          test -x "$resources/macrdphud"
+          test -x "$resources/macrdpshield"
+          test -f "$resources/ifd-macrdp.bundle/Contents/MacOS/libifd_macrdp.dylib"
+          test -d "$resources/macrdp-mic.driver"
+          codesign --verify --deep --strict "$APP_DIR/macrdp.app"
+          codesign --verify --deep --strict "$APP_DIR/macrdpController.app"
+
+      # Use hdiutil directly to avoid interactive Finder automation in CI.
+      # These ad-hoc builds lack USB and camera entitlements and notarization.
+      - name: Make a disk image and checksum
+        if: matrix.task == 'package'
+        run: |
+          stage="$RUNNER_TEMP/preview"
+          cp LICENSE-* "$stage/"
+          ln -s /Applications "$stage/Applications"
+          name="macrdp-arm64-adhoc-${GITHUB_SHA:0:12}.dmg"
+          mkdir -p dist/preview
+          cd dist/preview
+          hdiutil create -volname "macrdp preview" -srcfolder "$stage" -format UDZO "$name"
+          hdiutil verify "$name"
+          shasum -a 256 "$name" > "$name.sha256"
+          cat "$name.sha256"
+      - name: Upload preview
+        if: matrix.task == 'package'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macrdp-arm64-adhoc-${{ github.sha }}
+          path: dist/preview/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
