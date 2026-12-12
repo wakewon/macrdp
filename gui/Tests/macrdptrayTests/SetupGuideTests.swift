@@ -41,4 +41,22 @@ final class SetupGuideTests: XCTestCase {
         XCTAssertFalse(model.canRequest(.accessibility))
         XCTAssertTrue(model.canRequest(.check))
     }
+
+    func testPendingGrantDoesNotOfferDuplicateRequestAndFailedProbeIsExplained() {
+        let app = AppController()
+        let model = SetupModel(controller: app)
+        model.pid = 55
+        model.snapshot = PermissionSnapshot(pid: 55, screen: true, accessibility: false,
+                                            checkedAt: 127, requestID: "", restartNeeded: true,
+                                            screenRestartNeeded: true, accessibilityRestartNeeded: false)
+        XCTAssertTrue(model.needsRestart)
+        XCTAssertFalse(model.canRequest(.screen))
+        XCTAssertTrue(model.canRequest(.accessibility))
+        model.snapshot?.freshCheckFailed = true
+        XCTAssertNotNil(model.note)
+        XCTAssertTrue(model.canRequest(.check))
+        XCTAssertFalse(model.canRequest(.accessibility))
+        model.snapshot?.freshCheckFailed = false
+        XCTAssertNil(model.note)
+    }
 }

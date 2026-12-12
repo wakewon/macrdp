@@ -110,6 +110,7 @@ extension ScreenshotRenderer {
                 ("welcome", .simplified, false, false),
                 ("permissions", .simplified, true, false),
                 ("permissions-dark", .simplified, true, true),
+                ("pending-restart", .simplified, true, false),
                 ("permissions-en", .english, true, true),
                 ("permissions-zh-Hant", .traditional, true, false),
                 ("permissions-ja", .japanese, true, false)
@@ -120,10 +121,13 @@ extension ScreenshotRenderer {
                 model.appURL = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("macrdp.app")
                 if active {
                     model.pid = 42
-                    model.snapshot = PermissionSnapshot(pid: 42, screen: true, accessibility: false,
-                                                        checkedAt: 1, requestID: "", restartNeeded: false)
+                    let pending = name == "pending-restart"
+                    model.snapshot = PermissionSnapshot(pid: 42, screen: true, accessibility: pending,
+                                                        checkedAt: 1, requestID: "", restartNeeded: pending,
+                                                        screenRestartNeeded: pending, accessibilityRestartNeeded: false)
                 }
                 try save(SetupGuide(model: model), to: output.appendingPathComponent("setup-\(name).png"), dark: dark)
+                if name == "pending-restart" { continue }
                 if choice == .simplified && active {
                     try save(AboutView(loaded: true, pid: 42), to: output.appendingPathComponent("about-\(name).png"), dark: dark)
                 }

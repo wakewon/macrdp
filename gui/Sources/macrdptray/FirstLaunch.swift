@@ -39,12 +39,17 @@ extension AppController {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { showSetupGuide() }
-        return true
+        // A different window (or a minimized guide) must not swallow an explicit reopen.
+        showSetupGuide()
+        return false
+    }
+
+    var showsPermissions: Bool {
+        setupWindowController != nil || settingsWindowController?.model.section == .advanced
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
-        if setupWindowController != nil { setupModel.returnedFromSettings() }
+        if showsPermissions { setupModel.returnedFromSettings() }
     }
 }
 
@@ -69,6 +74,7 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
 
     func show() {
         model.request(.check)
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
@@ -82,9 +88,9 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        model.awaitingSettings = false
         let app = model.controller
         app.setupWindowController = nil
+        if !app.showsPermissions { model.dismissed() }
         if app.settingsWindowController == nil && app.aboutWindowController == nil {
             NSApp.setActivationPolicy(.accessory)
         }
@@ -100,23 +106,30 @@ final class SetupModel: ObservableObject {
     @Published var pid: Int?
     @Published var authBlocked = false
     @Published var snapshot: PermissionSnapshot?
-    enum Notice {
-        case unavailable, timedOut
+    enum Notice: Equatable {
+        case unavailable, timedOut, settingsUnavailable
 
         var message: String {
             switch self {
+            case .settingsUnavailable:
+                return L("Open System Settings → Privacy & Security manually and enable macrdp.")
             case .unavailable: return L("Check that the server is running and try again.")
             case .timedOut: return L("Still waiting for the server. Check for a macOS prompt and try again.")
             }
         }
     }
     @Published private var notice: Notice?
-    var note: String? { notice?.message }
-    @Published private(set) var waiting = false
-    @Published private(set) var coolingDown = false
-    var awaitingSettings = false
-    private var pendingID: String?
-    private var pendingPID: Int?
+    var checkFailed: Bool { snapshot?.freshCheckFailed == true }
+    var note: String? {
+        if let notice { return notice.message }
+        if checkFailed && !waiting {
+            return L("Couldn’t verify the new permissions. Check again or restart the server when you can disconnect.")
+        }
+        return nil
+    }
+    @Published private var queue = PermissionQueue()
+    var waiting: Bool { queue.waiting }
+    private var awaitingSettings = false
     private var deadline = Date.distantPast
 
     init(controller: AppController) {
@@ -132,9 +145,9 @@ final class SetupModel: ObservableObject {
 
     func refresh(pid newPID: Int?) {
         if pid != newPID {
+            queue = PermissionQueue()
+            awaitingSettings = false
             notice = nil
-            waiting = false
-            pendingID = nil
             pid = newPID
         }
         let blocked = newPID != nil && controller.authStatus() != nil
@@ -143,71 +156,88 @@ final class SetupModel: ObservableObject {
         if appURL != found { appURL = found }
         let status = store.read(pid: newPID)
         if snapshot != status { snapshot = status }
-        if waiting, pendingPID == newPID, let pendingID, status?.requestID == pendingID {
-            self.pendingID = nil
-            waiting = false
-            notice = nil
+        if let status, queue.id == status.requestID {
+            complete(status.requestID)
         }
+    }
+
+    func dismissed() {
+        // Keep the in-flight ID until it is acknowledged. Reopening a
+        // window must not overwrite a manual request in the server inbox.
+        awaitingSettings = false
+        notice = nil
     }
 
     func canRequest(_ action: PermissionAction) -> Bool {
         guard running, let snapshot, snapshot.pid == pid, !waiting else { return false }
         switch action {
         case .check: return true
-        case .screen: return !coolingDown && !snapshot.screen
-        case .accessibility: return !coolingDown && !snapshot.accessibility
+        case .screen: return !snapshot.screen && !checkFailed
+        case .accessibility: return !snapshot.accessibility && !checkFailed
         }
     }
 
     func request(_ action: PermissionAction) {
+        // "Ask Again" must always have a visible effect, including during
+        // server-side throttling or after macOS stops showing system sheets.
+        // Plain Recheck never opens Settings and never requests a permission.
+        defer { if action != .check { openPrivacy(action) } }
         refresh()
+        if action == .check && queue.deferCheckIfBusy() { return }
         guard canRequest(action) else { return }
         do {
-            pendingID = try store.request(action, pid: pid)
-            pendingPID = pid
-            if action != .check { awaitingSettings = true }
-            waiting = true
+            let id = try store.request(action, pid: pid)
+            queue.begin(id)
             notice = nil
-            deadline = Date().addingTimeInterval(8)
-            if action != .check {
-                coolingDown = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 5.5) { [weak self] in
-                    self?.coolingDown = false
-                }
-            }
-            poll()
+            deadline = Date().addingTimeInterval(10)
+            poll(id)
         } catch {
             notice = .unavailable
         }
     }
 
-    private func poll() {
-        let id = pendingID
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { [weak self] in
-            guard let self, self.waiting, self.pendingID == id else { return }
+    private func complete(_ id: String, timedOut: Bool = false) {
+        guard queue.id == id else { return }
+        let followUp = queue.finish(id)
+        if notice != .settingsUnavailable { notice = timedOut ? .timedOut : nil }
+        // Returning to the app before the prompt is acknowledged must still
+        // cause one new, silent observation. Never replay the original action.
+        if followUp && controller.showsPermissions {
+            request(.check)
+        }
+    }
+
+    private func poll(_ id: String) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self, self.queue.id == id else { return }
             self.refresh()
-            guard self.waiting else { return }
+            guard self.queue.id == id else { return }
             if Date() < self.deadline {
-                self.poll()
+                self.poll(id)
             } else {
-                self.waiting = false
-                self.pendingID = nil
-                self.notice = .timedOut
+                self.complete(id, timedOut: true)
             }
         }
     }
 
     func openPrivacy(_ action: PermissionAction) {
+        guard let url = action.privacyURL else { return }
         awaitingSettings = true
         controller.setupWindowController?.leaveIconVisible()
-        if action == .screen { controller.openScreenRecording() }
-        if action == .accessibility { controller.openAccessibility() }
+        if NSWorkspace.shared.open(url) {
+            if notice == .settingsUnavailable { notice = nil }
+        } else {
+            notice = .settingsUnavailable
+            if let privacy = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy") {
+                NSWorkspace.shared.open(privacy)
+            }
+        }
     }
 
     func returnedFromSettings() {
         guard awaitingSettings else { return }
         awaitingSettings = false
-        if !waiting { request(.check) }
+        request(.check)
     }
 
     func start() {

@@ -143,6 +143,21 @@ jobs:
           codesign --verify --deep --strict "$APP_DIR/macrdp.app"
           codesign --verify --deep --strict "$APP_DIR/macrdpController.app"
 
+      - name: Validate passive permission probe from the signed bundle
+        if: matrix.task == 'package' && runner.environment == 'github-hosted'
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, subprocess
+          server = pathlib.Path(os.environ["RUNNER_TEMP"]) / "preview/macrdp.app/Contents/MacOS/macrdp"
+          folder = pathlib.Path.home() / "Library/Application Support/macrdp"
+          before = set(folder.glob("*"))
+          for _ in range(2):
+              probe = subprocess.run([server, "--permission-probe"], capture_output=True, timeout=8)
+              assert probe.returncode in (80, 81, 82, 83), probe.returncode
+              assert not probe.stdout, "the probe should not run server startup"
+          assert set(folder.glob("*")) == before, "the probe created server state"
+          print("Two passive permission probes exited without launching the server.")
+          PY
       - name: Render dark and light previews in four languages
         if: matrix.task == 'package'
         run: |

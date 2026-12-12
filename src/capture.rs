@@ -54,7 +54,7 @@ impl std::fmt::Display for ScreenRecordingDenied {
 /// permission. `preflight()` alone is not enough: after the permission is
 /// removed from a running macrdp it still returns true (seen on macOS 15.7),
 /// while ScreenCaptureKit fails with "The user declined TCCs for application,
-/// window, display capture". screencapturekit gives only that text, no code.
+/// window, display capture". NoShareableContent can carry only localized text.
 #[cfg(target_os = "macos")]
 pub(crate) fn screen_recording_denied(error: anyhow::Error) -> anyhow::Error {
     if declined_tcc(&error) {
@@ -65,7 +65,34 @@ pub(crate) fn screen_recording_denied(error: anyhow::Error) -> anyhow::Error {
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn declined_tcc(error: &anyhow::Error) -> bool {
-    format!("{error:#}").contains("declined TCC")
+    error.chain().any(|cause| {
+        let text = cause.to_string();
+        // SCStreamErrorUserDeclined, when the underlying NSError survives.
+        // Never interpret another domain's code or a generic SCK failure as a denial.
+        for prefix in [
+            "Domain=com.apple.ScreenCaptureKit.SCStreamErrorDomain Code=",
+            "Domain=SCStreamErrorDomain Code=",
+        ] {
+            if let Some((_, code)) = text.split_once(prefix) {
+                return code.split_whitespace().next() == Some("-3801");
+            }
+        }
+        // macOS localizes SCK messages independently of the controller language.
+        // Match the user declining TCC in the same cause, not our outer hint
+        // about a possible permission issue or an unrelated capture failure.
+        text.contains("TCC")
+            && (text.contains("declined TCC")
+                || text.contains("denied TCC")
+                || text.contains("用户拒绝")
+                || text.contains("用户已拒绝")
+                || text.contains("使用者拒絕")
+                || text.contains("使用者已拒絕")
+                || text.contains("用戶拒絕")
+                || text.contains("用戶已拒絕")
+                || text.contains("TCCを拒否")
+                || text.contains("TCCが拒否")
+                || text.contains("ユーザによって拒否"))
+    })
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -4005,16 +4032,41 @@ mod tests {
     }
 
     #[test]
-    fn a_declined_tcc_error_is_a_missing_permission() {
-        let sck = anyhow::anyhow!(
-            "AsyncSCShareableContent::get failed (likely Screen Recording permission denied): \
-             NoShareableContent(\"Content unavailable: The user declined TCCs for application, \
-             window, display capture\")"
-        );
-        assert!(declined_tcc(&sck));
-        assert!(!declined_tcc(&anyhow::anyhow!(
-            "SCStream::start_capture failed"
-        )));
+    fn localized_sck_denials_are_missing_permissions() {
+        for message in [
+            "The user declined TCCs for application, window, display capture",
+            "用户拒绝了应用程序、窗口、显示器捕捉的TCC",
+            "使用者已拒絕應用程式、視窗、顯示器擷取的 TCC",
+            "用戶拒絕了擷取視窗的TCC",
+            "ユーザがアプリケーション、ウインドウ、ディスプレイのキャプチャのTCCを拒否しました",
+            "Error Domain=com.apple.ScreenCaptureKit.SCStreamErrorDomain Code=-3801 \"…\"",
+        ] {
+            let err = anyhow::anyhow!("NoShareableContent(\"Content unavailable: {message}\")")
+                .context("AsyncSCShareableContent::get failed");
+            assert!(declined_tcc(&err), "{message}");
+        }
+    }
+
+    #[test]
+    fn unrelated_sck_errors_do_not_disable_capture_until_restart() {
+        for message in [
+            "SCStream::start_capture failed",
+            "TCC service unavailable",
+            "用户拒绝了网络连接",
+            "使用者拒絕分享檔案",
+            "ユーザが接続を拒否しました",
+            "Error Domain=OtherDomain Code=-3801",
+            "Error Domain=OtherSCStreamErrorDomain Code=-3801",
+            "Error Domain=SCStreamErrorDomain Code=-3802",
+            "Error Domain=SCStreamErrorDomain Code=-38010",
+        ] {
+            let err = anyhow::anyhow!("{message}").context(
+                "AsyncSCShareableContent::get failed (likely Screen Recording permission denied)",
+            );
+            assert!(!declined_tcc(&err), "{message}");
+        }
+        let err = anyhow::anyhow!("TCC service unavailable").context("用户拒绝了网络连接");
+        assert!(!declined_tcc(&err));
     }
 
     #[test]

@@ -74,15 +74,20 @@ the menu bar. Click **Start Server** for the initial setup.
 
 Use **Open Settings** for Screen Recording and Accessibility. Drag the guide's
 **macrdp.app** icon into each list or use **+**, then enable the server.
-**Recheck** refreshes both permissions silently. **Ask Again** requests one
-missing permission. macOS may require enabling it manually. **Restart Server…**
+**Recheck** asks the server to run its own signed executable in passive
+`--permission-probe` mode. It calls the screen and accessibility preflight
+APIs and exits before initializing the listener, Keychain or capture.
+A grant seen only by a new process appears as **Allowed, restart required**.
+Only a deliberate restart can disconnect a session. **Ask Again** requests
+one missing permission and opens the corresponding System Settings pane
+even after macOS stops showing its consent dialog. **Restart Server…**
 disconnects active clients. An ad-hoc rebuild may need fresh grants.
 
 The server writes `permission-status.json` in `~/Library/Application Support/macrdp/`.
 The controller checks the active LaunchAgent PID and process start time before
 using a report or sending a request via `permission-request.json`. At startup,
 the server requests at most one missing permission, with a 24-hour interval
-per permission across restarts. Manual requests have a five-second cooldown.
+per permission across restarts. Manual requests have a five-second cooldown per permission. This never blocks opening Settings.
 
 No Terminal, no `install-launchagent.sh`. For unattended/MDM deploys there's a
 headless equivalent:

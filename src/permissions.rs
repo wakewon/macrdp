@@ -12,6 +12,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+mod fresh;
+#[cfg(target_os = "macos")]
+pub use fresh::{run_probe, PROBE_ARG};
+
 const STATUS: &str = "permission-status.json";
 const REQUEST: &str = "permission-request.json";
 const AUTOMATIC_INTERVAL: u64 = 24 * 60 * 60;
@@ -80,18 +84,18 @@ impl Reminders {
             Some(Action::Accessibility) if !grants.accessibility => Action::Accessibility,
             _ => return None,
         };
-        let recent = |then: u64| now.saturating_sub(then) < RETRY_INTERVAL;
-        if self.screen.is_some_and(recent) || self.accessibility.is_some_and(recent) {
-            return None;
-        }
         let last = match target {
             Action::Screen => &mut self.screen,
             Action::Accessibility => &mut self.accessibility,
             Action::Check => unreachable!(),
         };
-        if action.is_none()
-            && last.is_some_and(|then| now.saturating_sub(then) < AUTOMATIC_INTERVAL)
-        {
+        // Asking for one grant should never silence the other button.
+        let interval = if action.is_none() {
+            AUTOMATIC_INTERVAL
+        } else {
+            RETRY_INTERVAL
+        };
+        if last.is_some_and(|then| now.saturating_sub(then) < interval) {
             return None;
         }
         *last = Some(now);
@@ -111,6 +115,13 @@ struct Status {
     #[serde(rename = "requestID")]
     request_id: String,
     restart_needed: bool,
+    // Older snapshots encode only the aggregate restart flag.
+    #[serde(default)]
+    screen_restart_needed: bool,
+    #[serde(default)]
+    accessibility_restart_needed: bool,
+    #[serde(default)]
+    fresh_check_failed: bool,
     #[serde(default)]
     reminders: Reminders,
 }
@@ -123,31 +134,55 @@ impl Status {
             checked_at: 0,
             request_id: String::new(),
             restart_needed: false,
+            screen_restart_needed: false,
+            accessibility_restart_needed: false,
+            fresh_check_failed: false,
             reminders,
         }
     }
 
-    /// The system preflight can stay true after ScreenCaptureKit has
-    /// rejected this process. Keep that denial visible until relaunch.
+    /// A real capture denial takes precedence over the in-process preflight.
+    /// A later positive *fresh* check can only offer to restart this process.
     fn capture_rejected(&mut self) {
         self.grants.screen = false;
+        self.screen_restart_needed = false;
         self.restart_needed = true;
     }
 
-    fn observe(
-        &mut self,
-        initial: Access,
-        grants: Access,
-        request: Option<Request>,
-        now: u64,
-    ) -> Option<Action> {
-        let action = request.as_ref().map(|r| r.action);
+    /// The helper observes what a new server would see. Its report never
+    /// enables capture/input in this server, or clears CAPTURE_REJECTED.
+    fn refresh(&mut self, initial: Access, active: Access, fresh: Option<Access>, now: u64) {
         self.checked_at = now;
-        self.grants = grants;
-        self.request_id = request.map(|r| r.id).unwrap_or_default();
-        self.restart_needed =
-            (!initial.screen && grants.screen) || (!initial.accessibility && grants.accessibility);
-        self.reminders.update(grants, action, now)
+        self.fresh_check_failed = fresh.is_none();
+        self.grants = fresh.unwrap_or(active);
+        // ScreenCaptureKit can still require a relaunch when preflight
+        // becomes true mid-session. AX can take effect in the live process.
+        self.screen_restart_needed = self.grants.screen && (!initial.screen || !active.screen);
+        self.accessibility_restart_needed = self.grants.accessibility && !active.accessibility;
+        self.restart_needed = self.screen_restart_needed || self.accessibility_restart_needed;
+        // Passive refreshes can clear cooldowns but never trigger prompts
+        // or overwrite the last request ID before the controller reads it.
+        self.reminders.update(self.grants, Some(Action::Check), now);
+    }
+
+    fn startup(&mut self, now: u64) -> Option<Action> {
+        self.checked_at = now;
+        self.reminders.update(self.grants, None, now)
+    }
+
+    /// Give manual requests an acknowledgement only after the post-request
+    /// check. A silent check or a suppressed prompt can be answered now.
+    fn accept(&mut self, request: Request, busy: bool, now: u64) -> Option<(Action, String)> {
+        if !busy {
+            if let Some(action) = self
+                .reminders
+                .update(self.grants, Some(request.action), now)
+            {
+                return Some((action, request.id));
+            }
+        }
+        self.request_id = request.id;
+        None
     }
 }
 
@@ -357,40 +392,63 @@ pub fn start() {
     }
 }
 
+/// AX's prompt is asynchronous. The screen prompt can also block the
+/// caller. Neither should hold up Recheck, or the listener, while visible.
+#[cfg(target_os = "macos")]
+fn start_prompt(action: Action) -> Option<std::thread::JoinHandle<()>> {
+    std::thread::Builder::new()
+        .name("macrdp-permission-prompt".into())
+        .spawn(move || prompt(action))
+        .map_err(|error| tracing::warn!(%error, "could not present the permission request"))
+        .ok()
+}
+
 #[cfg(target_os = "macos")]
 fn monitor(initial: Access) -> anyhow::Result<()> {
     let dir = crate::default_cert_dir()?;
     prepare(&dir)?;
     let mut inbox = Inbox::new();
     let mut status = Status::new(initial, load_reminders(&dir)?);
-    let startup = status.observe(initial, initial, None, timestamp());
+    let startup = status.startup(timestamp());
     publish(&dir, &status)?;
-    if let Some(action) = startup {
-        prompt(action);
-    }
+    let mut worker = startup.and_then(start_prompt);
+    let mut post_request = None;
     loop {
         std::thread::sleep(Duration::from_secs(1));
         let request = inbox.take(&dir);
-        let rejected = CAPTURE_REJECTED.load(std::sync::atomic::Ordering::Acquire);
-        if request.is_none() && !(rejected && status.grants.screen) {
+        let finished = worker.as_ref().is_some_and(|task| task.is_finished());
+        if finished {
+            if let Some(task) = worker.take() {
+                let _ = task.join();
+            }
+        }
+        if request.is_some() || post_request.is_some() || finished {
+            // Only launch a helper in response to the UI or just after a
+            // prompt. Never probe periodically, or start a capture to test it.
+            let fresh = fresh::query()
+                .map_err(|error| tracing::warn!(%error, "could not refresh permission preflight"))
+                .ok();
+            status.refresh(initial, probe(), fresh, timestamp());
+            if let Some(id) = post_request.take() {
+                status.request_id = id;
+            }
+        } else if CAPTURE_REJECTED.load(std::sync::atomic::Ordering::Acquire)
+            && status.grants.screen
+            && !status.screen_restart_needed
+        {
+            status.checked_at = timestamp();
+            status.capture_rejected();
+        } else {
             continue;
         }
-        let action = if request.is_some() {
-            status.observe(initial, probe(), request, timestamp())
-        } else {
-            // A real capture error is a status update, never a startup or
-            // an implicit request for another system prompt.
-            status.checked_at = timestamp();
-            None
-        };
-        if rejected {
-            status.capture_rejected();
-        }
-        // A failed write must never cause an unrecorded prompt.
+        let ask = request.and_then(|req| status.accept(req, worker.is_some(), timestamp()));
+        // Record the cooldown before invoking a native API. The next
+        // iteration answers even when the native sheet remains open.
         if let Err(error) = publish(&dir, &status) {
             tracing::warn!(%error, "could not report current permissions");
-        } else if let Some(action) = action {
-            prompt(action);
+        } else if let Some((action, id)) = ask {
+            post_request = Some(id);
+            worker = start_prompt(action);
         }
     }
 }
@@ -426,6 +484,66 @@ mod tests {
         assert!(!status.grants.screen);
         assert!(status.grants.accessibility);
         assert!(status.restart_needed);
+        assert!(status.reminders.screen.is_none());
+    }
+
+    const BOTH: Access = Access {
+        screen: true,
+        accessibility: true,
+    };
+
+    #[test]
+    fn cached_denial_is_not_the_same_as_missing_access() {
+        let none = Access::default();
+        let mut status = Status::new(none, Reminders::default());
+        status.refresh(none, none, Some(BOTH), 1);
+        assert!(status.grants.screen && status.grants.accessibility);
+        assert!(status.screen_restart_needed && status.accessibility_restart_needed);
+        // AX is sometimes immediately usable. Screen recording still needs a restart.
+        status.refresh(none, BOTH, Some(BOTH), 2);
+        assert!(status.screen_restart_needed && !status.accessibility_restart_needed);
+        assert!(status.restart_needed);
+        status.refresh(BOTH, BOTH, Some(BOTH), 3);
+        assert!(!status.restart_needed);
+    }
+
+    #[test]
+    fn revocation_and_subsequent_grant_do_not_override_a_live_capture_denial() {
+        let mut status = Status::new(BOTH, Reminders::default());
+        status.refresh(BOTH, BOTH, Some(Access::default()), 1);
+        assert!(!status.grants.screen && !status.grants.accessibility);
+        status.capture_rejected();
+        let runtime = Access {
+            screen: false,
+            ..BOTH
+        };
+        status.refresh(BOTH, runtime, Some(BOTH), 2);
+        assert!(status.grants.screen && status.screen_restart_needed && status.restart_needed);
+        status.refresh(BOTH, runtime, None, 3);
+        assert!(status.fresh_check_failed && !status.grants.screen);
+        assert!(status.grants.accessibility);
+        status.refresh(BOTH, runtime, Some(BOTH), 4);
+        assert!(!status.fresh_check_failed && status.screen_restart_needed);
+    }
+
+    #[test]
+    fn prompt_is_not_its_own_receipt_and_a_busy_prompt_does_not_block_recheck() {
+        let none = Access::default();
+        let mut status = Status::new(none, Reminders::default());
+        let request = |action| Request {
+            pid: std::process::id(),
+            id: UUID.into(),
+            action,
+        };
+        let ask = status.accept(request(Action::Screen), false, 100).unwrap();
+        assert_eq!(ask.0, Action::Screen);
+        assert!(status.request_id.is_empty());
+        status.refresh(none, none, Some(BOTH), 101);
+        assert!(status.accept(request(Action::Check), true, 101).is_none());
+        assert_eq!(status.request_id, UUID);
+        status.refresh(none, none, Some(BOTH), 102);
+        assert_eq!(status.request_id, UUID);
+        assert!(status.accept(request(Action::Screen), false, 102).is_none());
         assert!(status.reminders.screen.is_none());
     }
 
@@ -469,11 +587,11 @@ mod tests {
         assert_eq!(reminders.update(both, None, 100), Some(Action::Screen));
         assert_eq!(
             reminders.update(both, Some(Action::Accessibility), 102),
-            None
+            Some(Action::Accessibility)
         );
         assert_eq!(
             reminders.update(both, Some(Action::Accessibility), 105),
-            Some(Action::Accessibility)
+            None
         );
         assert_eq!(
             reminders.update(both, Some(Action::Accessibility), 106),
@@ -493,13 +611,10 @@ mod tests {
         prepare(&dir).unwrap();
         let initial = Access::default();
         let mut status = Status::new(initial, load_reminders(&dir).unwrap());
-        assert_eq!(
-            status.observe(initial, initial, None, 10),
-            Some(Action::Screen)
-        );
+        assert_eq!(status.startup(10), Some(Action::Screen));
         publish(&dir, &status).unwrap();
         let mut status = Status::new(initial, load_reminders(&dir).unwrap());
-        assert_eq!(status.observe(initial, initial, None, 15), None);
+        assert_eq!(status.startup(15), None);
         let path = dir.join(REQUEST);
         let json = |id: &str, pid: u32| {
             serde_json::json!({
@@ -538,7 +653,8 @@ mod tests {
             screen: true,
             accessibility: true,
         };
-        assert_eq!(status.observe(initial, allowed, Some(request), 20), None);
+        status.refresh(initial, initial, Some(allowed), 20);
+        assert_eq!(status.accept(request, false, 20), None);
         publish(&dir, &status).unwrap();
         let dest = dir.join(STATUS);
         let fields =
@@ -549,6 +665,9 @@ mod tests {
         assert_eq!(fields["screen"], true);
         assert_eq!(fields["accessibility"], true);
         assert_eq!(fields["restartNeeded"], true);
+        assert_eq!(fields["screenRestartNeeded"], true);
+        assert_eq!(fields["accessibilityRestartNeeded"], true);
+        assert_eq!(fields["freshCheckFailed"], false);
         assert_eq!(fs::metadata(&dest).unwrap().mode() & 0o777, 0o600);
         fs::remove_dir_all(home).unwrap();
     }
@@ -563,7 +682,7 @@ mod tests {
         fs::set_permissions(&previous, fs::Permissions::from_mode(0o600)).unwrap();
         let missing = Access::default();
         let mut status = Status::new(missing, load_reminders(&dir).unwrap());
-        assert_eq!(status.observe(missing, missing, None, timestamp()), None);
+        assert_eq!(status.startup(timestamp()), None);
         publish(&dir, &status).unwrap();
         let mut saved = load_reminders(&dir).unwrap();
         assert_eq!(

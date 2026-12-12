@@ -288,18 +288,10 @@ enum SettingsStrings {
         // Permissions
         "Permissions": Translation("权限", "權限", "アクセス権"),
         "Refresh status": Translation("刷新状态", "更新狀態", "状態を更新"),
-        "Restart the server to apply permission changes. This disconnects any active client.": Translation(
-            "重启服务后权限变更才会生效。重启会断开当前远程连接。",
-            "重新啟動服務後權限變更才會生效。重新啟動會中斷目前的遠端連線。",
-            "アクセス権の変更を反映するにはサーバを再起動してください。接続中のクライアントは切断されます。"),
         "The server reports its own permissions. Use the setup guide to add macrdp.app.": Translation(
             "此处显示服务端报告的权限。请通过向导将 macrdp.app 添加到权限列表。",
             "這裡顯示伺服器回報的權限。請透過設定指南將 macrdp.app 加入權限列表。",
             "サーバ自身が報告したアクセス権です。設定ガイドから macrdp.app を許可リストに追加できます。"),
-        "Granted": Translation("已允许", "已允許", "許可済み"),
-        "Not granted": Translation("未授权", "未授權", "未許可"),
-        "Unknown": Translation("未知", "未知", "不明"),
-        "Open System Settings…": Translation("打开系统设置…", "打開系統設定…", "システム設定を開く…"),
 
         // Status
         "Server": Translation("服务", "伺服器", "サーバ"),

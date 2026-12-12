@@ -1,14 +1,68 @@
 import AppKit
 import SwiftUI
 
+/// Both windows describe an active grant, a grant pending restart, and an
+/// inconclusive recheck the same way. Only a missing grant needs a request.
+struct PermissionActions: View {
+    @ObservedObject var model: SetupModel
+    let action: PermissionAction
+
+    @ObservedObject var language = AppLanguage.shared
+
+    private func label(_ title: String, _ symbol: String, _ color: Color) -> some View {
+        Label {
+            Text(title).foregroundStyle(.secondary)
+        } icon: {
+            Image(systemName: symbol).foregroundColor(color)
+        }
+    }
+
+    @ViewBuilder private var status: some View {
+        let granted = action == .screen ? model.snapshot?.screen : model.snapshot?.accessibility
+        if granted == true {
+            if model.snapshot?.pendingRestart(action) == true {
+                label(L("Allowed, restart required"), "clock.fill", .orange)
+            } else {
+                label(L("Allowed"), "checkmark.circle.fill", .green)
+            }
+        } else if model.checkFailed {
+            label(L("Unconfirmed"), "questionmark.circle", .secondary)
+        } else if granted == false {
+            Image(systemName: "exclamationmark.circle.fill").foregroundColor(.orange)
+                .accessibilityLabel(L("Needs access"))
+            Button(L("Ask Again")) { model.request(action) }
+                .buttonStyle(.link)
+                .disabled(!model.canRequest(action))
+                .help(L("Request access and open System Settings. macOS may only show the first prompt."))
+        } else {
+            label(L("Unchecked"), "circle.dashed", .secondary)
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 5) { status }
+                .font(.callout.weight(.medium)).fixedSize()
+            Button(L("Open Settings")) { model.openPrivacy(action) }
+                .accessibilityLabel(action == .screen ? L("Open Screen Recording settings")
+                                                      : L("Open Accessibility settings"))
+        }
+    }
+}
+
 /// One page so the user can see which app to drag while either pane is open.
 struct SetupGuide: View {
     @ObservedObject var model: SetupModel
 
     @ObservedObject var language = AppLanguage.shared
-    private var steps: Int {
-        [model.running, model.snapshot?.screen == true, model.snapshot?.accessibility == true]
+    private var progress: String {
+        if model.granted && model.needsRestart { return L("Restart required") }
+        let report = model.snapshot
+        let steps = [model.running,
+                     report?.screen == true && report?.pendingRestart(.screen) != true,
+                     report?.accessibility == true && report?.pendingRestart(.accessibility) != true]
             .filter { $0 }.count
+        return L("%@ of 3 complete", String(steps))
     }
 
     private var header: some View {
@@ -19,7 +73,7 @@ struct SetupGuide: View {
                 Spacer(minLength: 6)
                 LanguagePicker()
                     .font(.callout)
-                Text(L("%@ of 3 complete", String(steps)))
+                Text(progress)
                     .font(.callout.weight(.medium)).foregroundStyle(.secondary)
             }
             Text(L("Reopen this guide anytime from the display icon in the menu bar."))
@@ -47,7 +101,11 @@ struct SetupGuide: View {
             .font(.callout).foregroundStyle(.secondary)
             Spacer(minLength: 6)
             if model.running {
-                status(true, active: true)
+                HStack(spacing: 5) {
+                    Image(systemName: "checkmark.circle.fill").foregroundColor(.green)
+                    Text(L("Running")).foregroundStyle(.secondary)
+                }
+                .font(.callout.weight(.medium)).fixedSize()
             } else {
                 Button(model.authBlocked ? L("Update Password") : L("Start Server")) {
                     model.start()
@@ -91,7 +149,9 @@ struct SetupGuide: View {
                         .buttonStyle(.link).font(.callout)
                     }
                 }
-                Text(L("Open each pane below. Drag this icon into its list or use + to add macrdp.app, then turn on the switch."))
+                Text(model.granted
+                     ? L("Both permissions are enabled for macrdp.app. You can review them in System Settings.")
+                     : L("Open each pane below. Drag this icon into its list or use + to add macrdp.app, then turn on the switch."))
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
@@ -99,19 +159,7 @@ struct SetupGuide: View {
         .padding(15)
     }
 
-    private func status(_ allowed: Bool?, active: Bool = false) -> some View {
-        let color: Color = allowed == true ? .green : (allowed == false ? .orange : .secondary)
-        let icon = allowed == true ? "checkmark.circle.fill"
-            : (allowed == false ? "exclamationmark.circle.fill" : "circle.dashed")
-        let value = allowed == true ? (active ? L("Running") : L("Allowed"))
-            : (allowed == false ? L("Needs access") : L("Unchecked"))
-        return HStack(spacing: 5) {
-            Image(systemName: icon).foregroundColor(color)
-            Text(value).foregroundStyle(.secondary)
-        }.font(.callout.weight(.medium)).fixedSize()
-    }
-
-    private func permission(_ action: PermissionAction, _ allowed: Bool?) -> some View {
+    private func permission(_ action: PermissionAction) -> some View {
         let screen = action == .screen
         return HStack(spacing: 12) {
             Image(systemName: screen ? "rectangle.dashed.badge.record" : "accessibility")
@@ -124,19 +172,7 @@ struct SetupGuide: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
             Spacer(minLength: 2)
-            if allowed == false {
-                Image(systemName: "exclamationmark.circle.fill").foregroundColor(.orange)
-                    .accessibilityLabel(L("Needs access"))
-                Button(L("Ask Again")) { model.request(action) }
-                    .buttonStyle(.link).font(.callout)
-                    .disabled(!model.canRequest(action))
-                    .help(L("Ask the server for this permission. macOS may require a manual change."))
-            } else {
-                status(allowed)
-            }
-            Button(L("Open Settings")) { model.openPrivacy(action) }
-                .accessibilityLabel(screen ? L("Open Screen Recording settings")
-                                           : L("Open Accessibility settings"))
+            PermissionActions(model: model, action: action).fixedSize()
         }
         .padding(.horizontal, 15).padding(.vertical, 13)
     }
@@ -156,11 +192,8 @@ struct SetupGuide: View {
         if model.running && model.snapshot == nil {
             return L("Waiting for a permission report. For older servers, check System Settings.")
         }
-        if model.coolingDown {
-            return L("If no prompt appears, use Open Settings to allow access manually.")
-        }
         return model.running
-            ? L("Recheck after making changes. Restart the server if the status stays the same.")
+            ? L("macOS may only show the first prompt. Enable macrdp in System Settings, then click Recheck.")
             : L("Start the server to check access. Network access stays off by default.")
     }
 
@@ -180,9 +213,9 @@ struct SetupGuide: View {
                 VStack(spacing: 0) {
                     dragHint
                     Divider()
-                    permission(.screen, model.snapshot?.screen)
+                    permission(.screen)
                     Divider().padding(.leading, 55)
-                    permission(.accessibility, model.snapshot?.accessibility)
+                    permission(.accessibility)
                 }
                 .background(card)
                 Text(hint).font(.callout).foregroundStyle(.secondary)
@@ -195,7 +228,7 @@ struct SetupGuide: View {
                 if model.running && (model.needsRestart || !model.granted) {
                     Button(L("Restart Server…")) { model.restart() }
                 }
-                Button(model.granted && !model.needsRestart ? L("Done") : L("Later")) {
+                Button(model.running && model.granted && !model.needsRestart ? L("Done") : L("Later")) {
                     model.controller.setupWindowController?.close()
                 }
                 .keyboardShortcut(.cancelAction)

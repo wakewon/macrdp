@@ -1,5 +1,13 @@
 enum CommonStrings {
     static let entries: [String: Translation] = [
+        "Couldn’t verify the new permissions. Check again or restart the server when you can disconnect.": Translation(
+            "暂时无法确认新权限。请重新检查，或在方便断开连接时重启服务。",
+            "暫時無法確認新權限。請重新檢查，或在方便中斷連線時重新啟動服務。",
+            "新しい権限を確認できませんでした。再確認するか、接続を切断できるときにサーバを再起動してください。"),
+        "Open System Settings → Privacy & Security manually and enable macrdp.": Translation(
+            "请手动打开“系统设置 → 隐私与安全性”，为 macrdp 开启权限。",
+            "請手動開啟「系統設定 → 隱私權與安全性」，允許 macrdp 取用。",
+            "「システム設定 → プライバシーとセキュリティ」を手動で開き、macrdp を許可してください。"),
         "Setup Guide…": Translation("开始使用…", "開始使用…", "設定ガイド…"),
         "Check permissions": Translation("检查权限", "檢查權限", "権限を確認"),
         "Set up macrdp": Translation("开始使用 macrdp", "開始使用 macrdp", "macrdp の設定"),
@@ -21,8 +29,15 @@ enum CommonStrings {
         "Start Server": Translation("启动服务", "啟動服務", "サーバを起動"),
         "Show in Finder": Translation("在访达中显示", "在 Finder 中顯示", "Finder で表示"),
         "Open each pane below. Drag this icon into its list or use + to add macrdp.app, then turn on the switch.": Translation("依次打开下方两项设置，拖入左侧图标并打开开关。也可以点「＋」添加 macrdp.app。", "依序開啟下方兩項設定，將左側圖像拖入列表並開啟開關。也可以按「＋」加入 macrdp.app。", "下の設定を順に開き、左のアイコンをリストにドラッグしてスイッチをオンにします。「＋」から macrdp.app を追加することもできます。"),
+        "Both permissions are enabled for macrdp.app. You can review them in System Settings.": Translation(
+            "macrdp.app 的两项权限均已开启。你可以在系统设置中查看或更改它们。",
+            "macrdp.app 的兩項權限都已開啟。你可在系統設定中檢視或變更權限。",
+            "macrdp.app の両方の権限が有効です。システム設定で確認や変更ができます。"),
         "Running": Translation("运行中", "執行中", "実行中"),
         "Allowed": Translation("已允许", "已允許", "許可済み"),
+        "Allowed, restart required": Translation("已授权，待重启", "已授權，待重新啟動", "許可済み・要再起動"),
+        "Restart required": Translation("需重启服务", "需重新啟動服務", "要再起動"),
+        "Unconfirmed": Translation("未确认", "未確認", "確認できません"),
         "Needs access": Translation("待授权", "待授權", "許可が必要"),
         "Unchecked": Translation("未检查", "未檢查", "未確認"),
         "Screen Recording": Translation("屏幕录制", "螢幕錄製", "画面収録"),
@@ -30,7 +45,10 @@ enum CommonStrings {
         "Share the desktop": Translation("向远程设备显示桌面", "向遠端裝置顯示桌面", "デスクトップを共有"),
         "Use the remote keyboard and mouse": Translation("接收远程键盘和鼠标输入", "接收遠端鍵盤和滑鼠輸入", "リモートのキーボードとマウスを使用"),
         "Ask Again": Translation("再次请求", "再次要求", "再度要求"),
-        "Ask the server for this permission. macOS may require a manual change.": Translation("由服务端请求这一项权限。系统可能只允许手动开启。", "由伺服器要求這項權限。macOS 可能只允許手動開啟。", "サーバがこの権限を要求します。macOS の設定で手動の許可が必要な場合があります。"),
+        "Request access and open System Settings. macOS may only show the first prompt.": Translation(
+            "请求此权限并打开系统设置。macOS 可能只在首次请求时弹窗。",
+            "要求此權限並開啟系統設定。macOS 可能只在首次要求時顯示提示。",
+            "アクセスを要求し、システム設定を開きます。macOS の確認画面は初回しか表示されない場合があります。"),
         "Open Settings": Translation("打开设置", "開啟設定", "設定を開く"),
         "Open Screen Recording settings": Translation("打开屏幕录制设置", "開啟螢幕錄製設定", "画面収録の設定を開く"),
         "Open Accessibility settings": Translation("打开辅助功能设置", "開啟輔助使用設定", "アクセシビリティの設定を開く"),
@@ -39,8 +57,10 @@ enum CommonStrings {
         "Restart to apply changed permissions. This disconnects active clients.": Translation("权限已更改。重启服务后生效，当前远程连接会断开。", "權限已變更。重新啟動服務後生效，目前的遠端連線將會中斷。", "権限の変更を反映するにはサーバを再起動してください。現在の接続は切断されます。"),
         "Permissions are ready. Review the address and network access in Connection settings.": Translation("权限已就绪。请在连接设置中确认访问地址和网络范围。", "權限已就緒。請在連線設定中確認位址和網路存取範圍。", "権限の設定が完了しました。接続設定でアドレスとネットワークの範囲を確認してください。"),
         "Waiting for a permission report. For older servers, check System Settings.": Translation("等待服务端报告权限。旧版服务请在系统设置中确认。", "正在等候伺服器回報權限。若使用舊版服務，請在系統設定中確認。", "サーバの権限情報を待っています。旧バージョンではシステム設定で確認してください。"),
-        "If no prompt appears, use Open Settings to allow access manually.": Translation("若未弹出系统提示，请点「打开设置」手动授权。", "若未出現系統提示，請按「開啟設定」手動授權。", "確認画面が表示されない場合は「設定を開く」から手動で許可してください。"),
-        "Recheck after making changes. Restart the server if the status stays the same.": Translation("开启权限后请重新检查。若状态未更新，可手动重启服务。", "開啟權限後請重新檢查。若狀態未更新，可手動重新啟動服務。", "変更後に再確認してください。状態が変わらない場合はサーバを再起動してください。"),
+        "macOS may only show the first prompt. Enable macrdp in System Settings, then click Recheck.": Translation(
+            "macOS 可能只在首次请求时弹窗。请在系统设置中允许 macrdp，然后点「重新检查」。",
+            "macOS 可能只在首次要求時顯示提示。請在系統設定中允許 macrdp，然後按「重新檢查」。",
+            "macOS の確認画面は初回のみの場合があります。システム設定で macrdp を許可し、「再確認」をクリックしてください。"),
         "Start the server to check access. Network access stays off by default.": Translation("启动服务后可检查权限。向导不会自动开启网络访问。", "啟動服務後可檢查權限。指南不會自動開啟網路存取。", "サーバを起動すると権限を確認できます。ネットワークからの接続は自動で許可されません。"),
         "Allow access to this Mac": Translation("允许 macrdp 访问这台 Mac", "允許 macrdp 取用這台 Mac", "この Mac へのアクセスを許可"),
         "Recheck": Translation("重新检查", "重新檢查", "再確認"),

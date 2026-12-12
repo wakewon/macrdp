@@ -85,4 +85,49 @@ final class PermissionStatusTests: XCTestCase {
             XCTAssertTrue(reply.restartNeeded)
         }
     }
+
+    func testLegacyAndNewPermissionSnapshots() throws {
+        try report(restartNeeded: true)
+        let legacy = try XCTUnwrap(store.read(pid: pid))
+        XCTAssertTrue(legacy.pendingRestart(.screen))
+        XCTAssertFalse(legacy.pendingRestart(.accessibility))
+        XCTAssertNil(legacy.freshCheckFailed)
+
+        let response = """
+        {"pid":\(pid),"checkedAt":\(Int(Date().timeIntervalSince1970)),"requestID":"",
+         "screen":true,"accessibility":true,"restartNeeded":true,"screenRestartNeeded":false,
+         "accessibilityRestartNeeded":true,"freshCheckFailed":false}
+        """
+        try Data(response.utf8).write(to: statusURL, options: .atomic)
+        let current = try XCTUnwrap(store.read(pid: pid))
+        XCTAssertFalse(current.pendingRestart(.screen))
+        XCTAssertTrue(current.pendingRestart(.accessibility))
+        XCTAssertTrue(current.pendingRestart(.check))
+        XCTAssertEqual(current.freshCheckFailed, false)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: requestURL.path))
+    }
+
+    func testReturningFromSettingsWhileWaitingQueuesExactlyOneCheck() {
+        var queue = PermissionQueue()
+        XCTAssertFalse(queue.deferCheckIfBusy())
+        queue.begin("prompt")
+        XCTAssertTrue(queue.deferCheckIfBusy())
+        XCTAssertTrue(queue.deferCheckIfBusy())
+        XCTAssertFalse(queue.finish("older-request"))
+        XCTAssertTrue(queue.waiting)
+        XCTAssertTrue(queue.finish("prompt"))
+        XCTAssertFalse(queue.waiting)
+        XCTAssertFalse(queue.queuedCheck)
+        queue.begin("check")
+        XCTAssertFalse(queue.finish("prompt"))
+        XCTAssertEqual(queue.id, "check")
+        XCTAssertFalse(queue.finish("check"))
+        XCTAssertFalse(queue.waiting)
+    }
+
+    func testOnlyExplicitRequestsOpenTheMatchingPrivacyPane() {
+        XCTAssertNil(PermissionAction.check.privacyURL)
+        XCTAssertEqual(PermissionAction.screen.privacyURL?.query, "Privacy_ScreenCapture")
+        XCTAssertEqual(PermissionAction.accessibility.privacyURL?.query, "Privacy_Accessibility")
+    }
 }

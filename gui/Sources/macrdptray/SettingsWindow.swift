@@ -49,7 +49,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         if model.controller.setupWindowController == nil && model.controller.aboutWindowController == nil {
             NSApp.setActivationPolicy(.accessory)
         }
+        let app = model.controller
         onClose()
+        if !app.showsPermissions { app.setupModel.dismissed() }
     }
 }
 
@@ -599,33 +601,38 @@ private struct PermissionSummary: View {
 
     var body: some View {
         Section(L("Permissions")) {
-            row(L("Screen Recording"), model.snapshot?.screen, model.controller.openScreenRecording)
-            row(L("Accessibility"), model.snapshot?.accessibility, model.controller.openAccessibility)
+            row(L("Screen Recording"), .screen)
+            row(L("Accessibility"), .accessibility)
             HStack {
                 Button(L("Setup Guide…")) { model.controller.showSetupGuide() }
                 Spacer()
+                if model.running && model.needsRestart {
+                    Button(L("Restart Server…")) { model.restart() }
+                }
                 Button(L("Refresh status")) { model.request(.check) }
                     .disabled(!model.canRequest(.check))
             }
-            Text(model.note ?? (model.snapshot?.restartNeeded == true
-                 ? L("Restart the server to apply permission changes. This disconnects any active client.")
-                 : L("The server reports its own permissions. Use the setup guide to add macrdp.app.")))
-                .font(.caption).foregroundColor(.secondary)
+            Text(hint).font(.caption).foregroundColor(.secondary)
         }
-        .onAppear { model.refresh() }
+        .onAppear { model.request(.check) }
     }
 
-    private func row(_ name: String, _ granted: Bool?, _ open: @escaping () -> Void) -> some View {
+    private var hint: String {
+        if let note = model.note { return note }
+        if model.waiting { return L("Waiting for the server to check access…") }
+        if model.needsRestart {
+            return model.granted
+                ? L("Restart to apply changed permissions. This disconnects active clients.")
+                : L("Turn on both permissions, then restart once. Active clients will disconnect.")
+        }
+        return L("The server reports its own permissions. Use the setup guide to add macrdp.app.")
+    }
+
+    private func row(_ name: String, _ action: PermissionAction) -> some View {
         HStack {
             Text(name)
             Spacer()
-            switch granted {
-            case true?: Label(L("Granted"), systemImage: "checkmark.circle.fill").foregroundColor(.green)
-            case false?: Label(L("Not granted"), systemImage: "exclamationmark.circle").foregroundColor(.orange)
-            case nil: Label(L("Unknown"), systemImage: "questionmark.circle").foregroundColor(.secondary)
-            }
-            Spacer()
-            Button(L("Open System Settings…"), action: open)
+            PermissionActions(model: model, action: action)
         }
     }
 }

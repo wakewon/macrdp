@@ -98,7 +98,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func refreshGlyph() {
         let st = agentState()
         aboutWindowController?.update(loaded: st.loaded, pid: st.pid)
-        if setupWindowController != nil || settingsWindowController?.model.section == .advanced {
+        if showsPermissions {
             setupModel.refresh(pid: st.pid)
         }
         let running = st.pid != nil
@@ -745,15 +745,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         NSWorkspace.shared.open(logURL)
     }
-    @objc func openScreenRecording() {
-        openURL("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
-    }
-    @objc func openAccessibility() {
-        openURL("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
-    }
     @objc func quit() { NSApp.terminate(nil) }
-
-    func openURL(_ s: String) { if let u = URL(string: s) { NSWorkspace.shared.open(u) } }
 
     // MARK: - config.env IO
 

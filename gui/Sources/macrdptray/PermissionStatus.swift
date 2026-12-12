@@ -10,10 +10,55 @@ struct PermissionSnapshot: Codable, Equatable {
     let checkedAt: Int
     let requestID: String
     let restartNeeded: Bool
+    // Older servers only provided the aggregate restart flag.
+    var screenRestartNeeded: Bool? = nil
+    var accessibilityRestartNeeded: Bool? = nil
+    var freshCheckFailed: Bool? = nil
+
+    func pendingRestart(_ action: PermissionAction) -> Bool {
+        switch action {
+        case .check: return restartNeeded
+        case .screen: return screen && (screenRestartNeeded ?? restartNeeded)
+        case .accessibility: return accessibility && (accessibilityRestartNeeded ?? restartNeeded)
+        }
+    }
 }
 
 enum PermissionAction: String, Codable {
     case check, screen, accessibility
+
+    var privacyURL: URL? {
+        let pane: String
+        switch self {
+        case .check: return nil
+        case .screen: pane = "Privacy_ScreenCapture"
+        case .accessibility: pane = "Privacy_Accessibility"
+        }
+        return URL(string: "x-apple.systempreferences:com.apple.preference.security?" + pane)
+    }
+}
+
+/// One request file per server. Coalesce rechecks after a trip to System
+/// Settings without overwriting an in-flight request or replaying a prompt.
+struct PermissionQueue {
+    private(set) var id: String?
+    private(set) var queuedCheck = false
+    var waiting: Bool { id != nil }
+
+    mutating func begin(_ id: String) { self.id = id }
+
+    mutating func deferCheckIfBusy() -> Bool {
+        if waiting { queuedCheck = true }
+        return waiting
+    }
+
+    /// The caller separately verifies the server PID and process start time.
+    mutating func finish(_ id: String) -> Bool {
+        guard id == self.id else { return false }
+        let check = queuedCheck
+        self = PermissionQueue()
+        return check
+    }
 }
 
 struct PermissionStore {

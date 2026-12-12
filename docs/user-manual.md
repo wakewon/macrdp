@@ -98,17 +98,18 @@ The remote keyboard layout has its own setting. System dialogs follow macOS pref
    or use **+** to select it. **Show in Finder** reveals the server app. The controller
    itself needs neither permission.
 3. Repeat for **Accessibility** so the remote keyboard and mouse work.
-4. Return to the guide or click **Recheck**. This asks the running server to check
-   both permissions without requesting access. **Ask Again** requests just the missing
-   permission. If macOS shows no prompt, use **Open Settings**.
-5. If asked to restart, or if a change still doesn't appear, choose **Restart Server…**
+4. Return to the guide or click **Recheck**. A short-lived copy of the server checks both
+   permissions without starting a capture or requesting access. **Ask Again** requests
+   the missing permission and opens its settings pane even if macOS shows no prompt.
+5. **Allowed, restart required** means a fresh check sees access but the current process
+   may still lack it. Set up both permissions first, then choose **Restart Server…**
    when you're at the Mac. **Restarting disconnects active clients.** Review the listening
    address and network access under **Connection Settings…**.
 
 The controller accepts reports only from the current server process. **Unchecked** means
 there's no current report. At startup the server automatically requests at most one missing
 permission, starting with Screen Recording. Each missing permission gets at most one automatic
-request in 24 hours. Allow at least five seconds between manual requests.
+request in 24 hours. Allow five seconds between requests for the same permission. Opening Settings is always available.
 
 ## Connect
 
