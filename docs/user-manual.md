@@ -86,6 +86,11 @@ in Applications. Open **macrdpController**. On a fresh installation the guide op
 If you're upgrading or chose **Later**, click the display icon in the menu bar and choose
 **Setup Guide…**.
 
+Use the globe in the guide, settings sidebar or controller menu to choose **System Default**,
+**English**, **简体中文**, **繁體中文** or **日本語**. The choice takes effect immediately and
+persists across launches. Changing it keeps the current settings draft and remote session.
+The remote keyboard layout has its own setting. System dialogs follow macOS preferences.
+
 1. Click **Start Server** if needed. The first start saves your Mac login password in
    Keychain and installs the login agent.
 2. Click **Open Settings** beside **Screen Recording** to share your desktop. Turn on
@@ -143,6 +148,7 @@ Click the menu-bar icon for the controller's menu:
 | *macrdp — running (pid …)* | The server's state; a warning appears below it if the server can't start. |
 | **Show macrdp…** | Opens the settings window. |
 | **Setup Guide…** (preview) | Reopens the [setup guide](#preview-setup-guide) to check or request permissions. |
+| **Language** (preview) | Changes the controller language without applying settings or restarting the server. |
 | **Start** / **Stop** / **Restart** | Starts or stops the server. The first Start sets everything up. |
 | **Re-enter Password…** | Shown if the stored password no longer works (for example after you changed it). |
 | **Quit Controller** | Closes the controller; the server keeps running. |

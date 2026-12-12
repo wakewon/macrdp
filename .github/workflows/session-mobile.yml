@@ -110,11 +110,16 @@ jobs:
         if: matrix.task == 'package'
         env:
           APP_DIR: ${{ runner.temp }}/preview
+          ICON_DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
           CODESIGN_IDENTITY: '-'
         run: |
-          cargo build --release --locked
-          cargo build --release --locked --manifest-path ifd-handler/Cargo.toml
+          # Build the controller alongside the Rust server. Both write to
+          # separate staging bundles. Wait for the Swift helpers before embedding.
+          cargo build --release --locked &
+          server_build=$!
           gui/make-tray-app.sh
+          wait "$server_build"
+          cargo build --release --locked --manifest-path ifd-handler/Cargo.toml
           SKIP_BUILD=1 packaging/make-app.sh
           resources="$APP_DIR/macrdp.app/Contents/Resources"
           for region in en zh-Hans zh-Hant ja; do
@@ -123,6 +128,14 @@ jobs:
           done
           cmp packaging/icon.png "$resources/macrdp-icon.png"
           cmp packaging/icon.png "$APP_DIR/macrdpController.app/Contents/Resources/macrdp-icon.png"
+          for bundle in macrdp macrdpController; do
+            contents="$APP_DIR/$bundle.app/Contents"
+            test "$(plutil -extract CFBundleIconName raw "$contents/Info.plist")" = AppIcon
+            test -s "$contents/Resources/AppIcon.icns"
+            test -s "$contents/Resources/Assets.car"
+            DEVELOPER_DIR="$ICON_DEVELOPER_DIR" xcrun assetutil --info "$contents/Resources/Assets.car" > "$RUNNER_TEMP/$bundle-icons.json"
+            grep -iE '"(Appearance|Name|AssetType|RenditionName)"' "$RUNNER_TEMP/$bundle-icons.json" | sort -u
+          done
           test -x "$resources/macrdphud"
           test -x "$resources/macrdpshield"
           test -f "$resources/ifd-macrdp.bundle/Contents/MacOS/libifd_macrdp.dylib"

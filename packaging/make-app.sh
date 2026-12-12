@@ -72,14 +72,7 @@ chmod +x "$STAGE/Contents/MacOS/macrdp"
 ICON_SRC=""
 for c in "$PKG_DIR/macrdp.png" "$PKG_DIR/icon.png"; do [ -f "$c" ] && { ICON_SRC="$c"; break; }; done
 if [ -n "$ICON_SRC" ]; then
-    # The guide and running controller adapt only the stock artwork.
-    if [ "$ICON_SRC" = "$PKG_DIR/icon.png" ]; then
-        cp "$ICON_SRC" "$STAGE/Contents/Resources/macrdp-icon.png"
-    fi
-    "$PKG_DIR/make-icns.sh" "$ICON_SRC" "$STAGE/Contents/Resources/AppIcon.icns"
-    /usr/libexec/PlistBuddy -c 'Add :CFBundleIconFile string AppIcon' "$STAGE/Contents/Info.plist" \
-        2>/dev/null || /usr/libexec/PlistBuddy -c 'Set :CFBundleIconFile AppIcon' "$STAGE/Contents/Info.plist"
-    echo "==> app icon: $(basename "$ICON_SRC")"
+    "$PKG_DIR/make-bundle-icon.sh" "$STAGE" "$ICON_SRC"
 fi
 
 # Signing timestamp flag: ad-hoc ("-") can't use a secure timestamp, and the

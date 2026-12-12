@@ -36,6 +36,29 @@ server's LaunchAgent label by stripping `.controller` at runtime. **Use the same
 `BUNDLE_PREFIX` here as in `../packaging/`**, or the controller drives the wrong
 agent.
 
+## Language and appearance
+
+The globe menu in the guide, settings sidebar and status menu switches between
+the system preference, English, Simplified Chinese, Traditional Chinese and
+Japanese. `interfaceLanguage` is a controller preference. Changes update open
+windows and menus and leave the server configuration, keyboard layout and
+active sessions alone. The server reads the selection when it needs to send
+the local unlock notification. macOS controls the language of system prompts.
+
+Use `L("English text")` for controller copy. Add each English key once to
+`CommonStrings.swift`, `SettingsStrings.swift` or `TrayStrings.swift` with
+a `Translation` containing all three translations. Keep dynamic values in
+`%@` placeholders. Run `python3 scripts/check-translations.py` from the repo
+root to find missing, duplicate or unused keys. The Swift tests check the
+placeholder counts and the user's language preference.
+
+The guide, drag preview, About window and running controller's Dock icon use
+the stock artwork with an appearance-specific plate. With Xcode 26 or later,
+both bundles also include the corresponding light
+and dark Icon Composer assets for Finder. Earlier toolchains retain the
+legacy .icns. Custom icons bypass this rendering. The drag always supplies the real
+server application's file URL.
+
 ## Preview setup guide
 
 Copy both preview apps to `/Applications` and open **macrdpController**.

@@ -204,6 +204,7 @@ struct SettingsView: View {
             .padding(12)
         }
         .frame(width: 660, height: height)
+        .background(Color(nsColor: .windowBackgroundColor))
         .environment(\.locale, Locale(identifier: language.effective.rawValue))
         // Re-evaluate localized child views while keeping the same draft and section.
         .id(language.choice)
