@@ -94,6 +94,78 @@ pub fn changes(placements: &[(u32, i32, i32)], current: &[Placed]) -> Vec<(u32, 
         .collect()
 }
 
+/// Remember only physical positions in memory. Reconnects can happen after
+/// the user has moved or unplugged a monitor, so snapshot on each attach.
+#[derive(Default)]
+pub struct OriginalLayout {
+    pub main: u32,
+    #[cfg(target_os = "macos")]
+    screens: Vec<Placed>,
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn restore_origins(before: &[Placed], now: &[Placed]) -> Vec<(u32, i32, i32)> {
+    // Never apply a stale arrangement to a changed set of panels or modes.
+    if before.len() != now.len()
+        || !before
+            .iter()
+            .all(|b| b.w > 0 && b.h > 0 && now.iter().any(|n| (n.id, n.w, n.h) == (b.id, b.w, b.h)))
+    {
+        return Vec::new();
+    }
+    let original: Vec<_> = before.iter().map(|b| (b.id, b.x, b.y)).collect();
+    changes(&original, now)
+}
+
+impl OriginalLayout {
+    #[cfg(target_os = "macos")]
+    fn active() -> Vec<Placed> {
+        core_graphics::display::CGDisplay::active_displays()
+            .unwrap_or_default()
+            .into_iter()
+            .map(imp::rect)
+            .collect()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn snapshot() -> Self {
+        Self {
+            main: core_graphics::display::CGDisplay::main().id,
+            screens: Self::active(),
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub fn snapshot() -> Self {
+        Self::default()
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for OriginalLayout {
+    fn drop(&mut self) {
+        if self.screens.is_empty() {
+            return;
+        }
+        // Releasing the last CGVirtualDisplay can take a few WindowServer
+        // turns. Wait for its removal before checking the physical topology.
+        let mut now = Self::active();
+        for _ in 0..10 {
+            if now.len() == self.screens.len() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            now = Self::active();
+        }
+        let moves = restore_origins(&self.screens, &now);
+        if !moves.is_empty() {
+            if let Err(error) = crate::virtual_display::arrange_displays_for_session(&moves) {
+                tracing::warn!(%error, "restoring the original physical display positions failed");
+            }
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod imp {
     use std::sync::Mutex;
@@ -107,15 +179,14 @@ mod imp {
     /// relative to the primary): for the restore, and for re-applying the
     /// arrangement when a client connects (see `reapply`).
     static SESSION: Mutex<Vec<(u32, i32, i32)>> = Mutex::new(Vec::new());
-    /// The Mac's own main display, recorded at startup before any virtual
-    /// display existed.
+    /// The Mac's main display just before this session attached its displays.
     static PHYSICAL_MAIN: Mutex<Option<u32>> = Mutex::new(None);
 
     pub fn set_physical_main(id: u32) {
         *PHYSICAL_MAIN.lock().unwrap_or_else(|e| e.into_inner()) = Some(id);
     }
 
-    fn rect(id: u32) -> Placed {
+    pub(super) fn rect(id: u32) -> Placed {
         let b = CGDisplay::new(id).bounds();
         Placed {
             id,
@@ -258,6 +329,17 @@ mod tests {
 
     fn d(id: u32, x: i32, y: i32, w: i32, h: i32) -> Placed {
         Placed { id, x, y, w, h }
+    }
+
+    #[test]
+    fn restore_only_matching_panels_after_removing_a_virtual_display() {
+        let before = [d(1, 0, 0, 1920, 1080), d(2, -1366, -80, 1366, 768)];
+        let moved = [d(2, 1920, 0, 1366, 768), before[0]];
+        assert_eq!(restore_origins(&before, &moved), vec![(2, -1366, -80)]);
+        assert!(restore_origins(&before, &before).is_empty());
+        assert!(restore_origins(&before, &moved[0..1]).is_empty());
+        assert!(restore_origins(&before, &[before[0], d(3, 0, 0, 1366, 768)]).is_empty());
+        assert!(restore_origins(&before, &[before[0], d(2, 0, 0, 1280, 720)]).is_empty());
     }
 
     #[test]
