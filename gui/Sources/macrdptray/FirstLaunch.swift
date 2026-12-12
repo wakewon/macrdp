@@ -16,11 +16,8 @@ enum FirstLaunch {
 }
 
 enum SetupText {
-    static let chinese = Locale.preferredLanguages.first?.hasPrefix("zh") == true
-
-    static func word(_ zh: String, _ en: String) -> String { chinese ? zh : en }
-    static var guide: String { word("开始使用…", "Setup Guide…") }
-    static var attention: String { word("检查权限", "Check permissions") }
+    static var guide: String { L("Setup Guide…") }
+    static var attention: String { L("Check permissions") }
 }
 
 extension AppController {
@@ -59,7 +56,7 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
         let host = NSHostingController(rootView: SetupGuide(model: model))
         let window = NSWindow(contentViewController: host)
         window.styleMask = [.titled, .closable, .miniaturizable]
-        window.title = SetupText.word("开始使用 macrdp", "Set up macrdp")
+        window.title = L("Set up macrdp")
         window.isReleasedWhenClosed = false
         window.setContentSize(host.view.fittingSize)
         window.center()
@@ -88,7 +85,9 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
         model.awaitingSettings = false
         let app = model.controller
         app.setupWindowController = nil
-        if app.settingsWindowController == nil { NSApp.setActivationPolicy(.accessory) }
+        if app.settingsWindowController == nil && app.aboutWindowController == nil {
+            NSApp.setActivationPolicy(.accessory)
+        }
     }
 }
 
@@ -97,12 +96,22 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
 final class SetupModel: ObservableObject {
     unowned let controller: AppController
     let store: PermissionStore
-    let chinese: Bool
     @Published var appURL: URL?
     @Published var pid: Int?
     @Published var authBlocked = false
     @Published var snapshot: PermissionSnapshot?
-    @Published var note: String?
+    enum Notice {
+        case unavailable, timedOut
+
+        var message: String {
+            switch self {
+            case .unavailable: return L("Check that the server is running and try again.")
+            case .timedOut: return L("Still waiting for the server. Check for a macOS prompt and try again.")
+            }
+        }
+    }
+    @Published private var notice: Notice?
+    var note: String? { notice?.message }
     @Published private(set) var waiting = false
     @Published private(set) var coolingDown = false
     var awaitingSettings = false
@@ -110,23 +119,20 @@ final class SetupModel: ObservableObject {
     private var pendingPID: Int?
     private var deadline = Date.distantPast
 
-    init(controller: AppController, chinese: Bool = SetupText.chinese) {
+    init(controller: AppController) {
         self.controller = controller
         self.store = PermissionStore(directory: controller.configURL.deletingLastPathComponent())
-        self.chinese = chinese
     }
 
     var running: Bool { pid != nil && !authBlocked }
     var granted: Bool { snapshot?.screen == true && snapshot?.accessibility == true }
     var needsRestart: Bool { snapshot?.restartNeeded == true }
 
-    func text(_ zh: String, _ en: String) -> String { chinese ? zh : en }
-
     func refresh() { refresh(pid: controller.agentState().pid) }
 
     func refresh(pid newPID: Int?) {
         if pid != newPID {
-            note = nil
+            notice = nil
             waiting = false
             pendingID = nil
             pid = newPID
@@ -140,7 +146,7 @@ final class SetupModel: ObservableObject {
         if waiting, pendingPID == newPID, let pendingID, status?.requestID == pendingID {
             self.pendingID = nil
             waiting = false
-            note = nil
+            notice = nil
         }
     }
 
@@ -161,7 +167,7 @@ final class SetupModel: ObservableObject {
             pendingPID = pid
             if action != .check { awaitingSettings = true }
             waiting = true
-            note = nil
+            notice = nil
             deadline = Date().addingTimeInterval(8)
             if action != .check {
                 coolingDown = true
@@ -171,7 +177,7 @@ final class SetupModel: ObservableObject {
             }
             poll()
         } catch {
-            note = text("无法请求服务端检查，请确认服务已启动。", "Check that the server is running and try again.")
+            notice = .unavailable
         }
     }
 
@@ -186,8 +192,7 @@ final class SetupModel: ObservableObject {
             } else {
                 self.waiting = false
                 self.pendingID = nil
-                self.note = self.text("服务端还未响应。请检查系统提示，稍后再试。",
-                                      "Still waiting for the server. Check for a macOS prompt and try again.")
+                self.notice = .timedOut
             }
         }
     }
@@ -216,11 +221,10 @@ final class SetupModel: ObservableObject {
         refresh()
         guard running, needsRestart || !granted else { return }
         let alert = NSAlert()
-        alert.messageText = text("重启 macrdp 服务？", "Restart macrdp?")
-        alert.informativeText = text("当前远程连接会断开。请确保你能在这台 Mac 上完成设置。",
-                                     "Active clients will disconnect. Make sure you can finish setup on this Mac.")
-        alert.addButton(withTitle: text("取消", "Cancel"))
-        alert.addButton(withTitle: text("重启服务", "Restart Server"))
+        alert.messageText = L("Restart macrdp?")
+        alert.informativeText = L("Active clients will disconnect. Make sure you can finish setup on this Mac.")
+        alert.addButton(withTitle: L("Cancel"))
+        alert.addButton(withTitle: L("Restart Server"))
         guard alert.runModal() == .alertSecondButtonReturn else { return }
         controller.applyIfRunning()
         refreshAfterStart()

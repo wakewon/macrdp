@@ -38,6 +38,9 @@ cat > "$STAGE/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleLocalizations</key>
+    <array><string>en</string><string>zh-Hans</string><string>zh-Hant</string><string>ja</string></array>
     <key>CFBundleName</key><string>macrdp Controller</string>
     <key>CFBundleDisplayName</key><string>macrdp Controller</string>
     <key>CFBundleIdentifier</key><string>$CONTROLLER_ID</string>
@@ -60,6 +63,10 @@ for c in "$REPO_ROOT/packaging/macrdpController.png" "$REPO_ROOT/packaging/icon.
     [ -f "$c" ] && { ICON_SRC="$c"; break; }
 done
 if [ -n "$ICON_SRC" ]; then
+    # The guide and running controller adapt only the stock artwork.
+    if [ "$ICON_SRC" = "$REPO_ROOT/packaging/icon.png" ]; then
+        cp "$ICON_SRC" "$STAGE/Contents/Resources/macrdp-icon.png"
+    fi
     "$REPO_ROOT/packaging/make-icns.sh" "$ICON_SRC" "$STAGE/Contents/Resources/AppIcon.icns"
     /usr/libexec/PlistBuddy -c 'Add :CFBundleIconFile string AppIcon' "$STAGE/Contents/Info.plist" \
         2>/dev/null || /usr/libexec/PlistBuddy -c 'Set :CFBundleIconFile AppIcon' "$STAGE/Contents/Info.plist"

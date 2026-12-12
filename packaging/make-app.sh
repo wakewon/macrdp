@@ -58,6 +58,7 @@ mkdir -p "$STAGE/Contents/MacOS" "$STAGE/Contents/Resources"
 
 sed -e "s/__VERSION__/$VERSION/g" -e "s#__BUNDLE_ID__#$BUNDLE_ID#g" \
     "$PKG_DIR/Info.plist" > "$STAGE/Contents/Info.plist"
+cp -R "$PKG_DIR/localizations/server/"*.lproj "$STAGE/Contents/Resources/"
 cp "$BIN" "$STAGE/Contents/MacOS/macrdp"
 chmod +x "$STAGE/Contents/MacOS/macrdp"
 # No wrapper script: the LaunchAgent runs this signed binary directly with
@@ -71,6 +72,10 @@ chmod +x "$STAGE/Contents/MacOS/macrdp"
 ICON_SRC=""
 for c in "$PKG_DIR/macrdp.png" "$PKG_DIR/icon.png"; do [ -f "$c" ] && { ICON_SRC="$c"; break; }; done
 if [ -n "$ICON_SRC" ]; then
+    # The guide and running controller adapt only the stock artwork.
+    if [ "$ICON_SRC" = "$PKG_DIR/icon.png" ]; then
+        cp "$ICON_SRC" "$STAGE/Contents/Resources/macrdp-icon.png"
+    fi
     "$PKG_DIR/make-icns.sh" "$ICON_SRC" "$STAGE/Contents/Resources/AppIcon.icns"
     /usr/libexec/PlistBuddy -c 'Add :CFBundleIconFile string AppIcon' "$STAGE/Contents/Info.plist" \
         2>/dev/null || /usr/libexec/PlistBuddy -c 'Set :CFBundleIconFile AppIcon' "$STAGE/Contents/Info.plist"

@@ -9,17 +9,15 @@ struct ServerAppDrag: NSViewRepresentable {
         let view = IconView(frame: .zero)
         view.imageScaling = .scaleProportionallyUpOrDown
         view.isEditable = false
-        view.setAccessibilityLabel(SetupText.word("macrdp 服务器应用", "macrdp server app"))
-        view.setAccessibilityHelp(SetupText.word("将应用图标拖到系统设置的权限列表，或用列表中的添加按钮选择 macrdp.app。",
-            "Drag this icon to the permission list or use the Add button to select macrdp.app."))
-        view.toolTip = SetupText.word("将 macrdp.app 拖到权限列表", "Drag macrdp.app to the permission list")
         return view
     }
 
     func updateNSView(_ view: IconView, context: Context) {
-        guard view.url != url else { return }
+        view.setAccessibilityLabel(L("macrdp server app"))
+        view.setAccessibilityHelp(L("Drag this icon to the permission list or use the Add button to select macrdp.app."))
+        view.toolTip = L("Drag macrdp.app to the permission list")
         view.url = url
-        view.image = NSWorkspace.shared.icon(forFile: url.path)
+        view.image = AdaptiveAppIcon.image(for: url, dark: context.environment.colorScheme == .dark)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: IconView, context: Context) -> CGSize? {
