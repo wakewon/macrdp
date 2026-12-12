@@ -4,6 +4,12 @@ import SwiftUI
 enum FirstLaunch {
     static let shownKey = "didShowFirstLaunchWelcome"
 
+    // RunAtLoad already starts a bootstrapped agent. Never kill the process
+    // presenting the first system prompt. Only Restart needs a forced launch.
+    static func startArguments(service: String, running: Bool, reloaded: Bool) -> [String] {
+        running && !reloaded ? ["kickstart", "-k", service] : ["kickstart", service]
+    }
+
     static func shouldShow(alreadyShown: Bool, agentInstalled: Bool) -> Bool {
         !alreadyShown && !agentInstalled
     }
@@ -65,7 +71,7 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
     required init?(coder: NSCoder) { fatalError("not supported") }
 
     func show() {
-        model.refresh()
+        model.request(.check)
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
@@ -153,6 +159,7 @@ final class SetupModel: ObservableObject {
         do {
             pendingID = try store.request(action, pid: pid)
             pendingPID = pid
+            if action != .check { awaitingSettings = true }
             waiting = true
             note = nil
             deadline = Date().addingTimeInterval(8)

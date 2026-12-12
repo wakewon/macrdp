@@ -74,6 +74,12 @@ Details and the path to closing the gaps: [docs/production-readiness-roadmap.md]
 **New to macrdp? Read the [user manual](docs/user-manual.md)**: installing, connecting, every
 setting in the controller with screenshots, and troubleshooting.
 
+**Fork preview.** Open **macrdpController** to start the
+[setup guide](docs/user-manual.md#preview-setup-guide) on a fresh install.
+Reopen it from the menu-bar display icon under **Setup Guide…**. Drag **macrdp.app**
+into the Screen Recording and Accessibility lists and turn it on in both.
+Ad-hoc preview updates may require fresh grants. Restarting disconnects active clients.
+
 **With Homebrew** (Apple Silicon, macOS 14+), installing the same notarized build as the releases:
 
 ```bash
@@ -94,10 +100,12 @@ codesign -s - --force target/release/macrdp   # ad-hoc sign: TCC grants hold for
 ./target/release/macrdp
 ```
 
-First run will prompt for:
+On first run, enter your Mac password at the terminal. macrdp validates it against your local
+account via PAM `checkpw` and uses it as the RDP credential. Enable both permissions below.
+This branch requests at most one missing permission at startup, once per permission in 24 hours.
+
 1. **Screen Recording permission** (System Settings → Privacy & Security → Screen Recording → enable `macrdp` → restart it). If the permission is removed while macrdp runs, the client is told why it can't connect; mstsc words this as "the user account is not authorized for remote login", so check Screen Recording first.
 2. **Accessibility permission** (same path, "Accessibility" — required to forward keyboard and mouse).
-3. Your Mac password at the terminal — validated against your local account via PAM `checkpw`, then used as the RDP credential.
 
 Then connect from a client to `<your-mac-ip>:3390` with your Mac username and password. `mstsc` will prompt for credentials in its own NLA dialog — no need to pre-type the username.
 
@@ -144,7 +152,7 @@ launchctl bootout gui/$UID/com.user.macrdp         # stop / uninstall
 
 ## Building the full app
 
-`dist/install.sh` installs a bare binary. For a proper **signed `macrdp.app`** — stable bundle identity (TCC grants survive rebuilds), background-agent behavior, the embedded smart-card IFD handler, optional notarization, the menu-bar controller app, and a distributable DMG:
+`dist/install.sh` installs a bare binary. The **signed `macrdp.app`** includes background-agent support and the smart-card IFD handler. The packaging tools also build the menu-bar controller and a distributable DMG with optional notarization. Keeping TCC grants across rebuilds requires a stable signing identity.
 
 ```bash
 packaging/make-app.sh                                 # build + sign + install to /Applications

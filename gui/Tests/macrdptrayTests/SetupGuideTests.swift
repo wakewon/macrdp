@@ -2,6 +2,15 @@ import XCTest
 @testable import macrdptray
 
 final class SetupGuideTests: XCTestCase {
+    func testStartDoesNotKillAnAgentLaunchedByBootstrap() {
+        for (running, reloaded) in [(false, false), (false, true), (true, true)] {
+            XCTAssertEqual(FirstLaunch.startArguments(service: "svc", running: running, reloaded: reloaded),
+                           ["kickstart", "svc"])
+        }
+        XCTAssertEqual(FirstLaunch.startArguments(service: "svc", running: true, reloaded: false),
+                       ["kickstart", "-k", "svc"])
+    }
+
     func testOnlyANewInstallShowsTheGuideAutomatically() {
         XCTAssertTrue(FirstLaunch.shouldShow(alreadyShown: false, agentInstalled: false))
         XCTAssertFalse(FirstLaunch.shouldShow(alreadyShown: true, agentInstalled: false))

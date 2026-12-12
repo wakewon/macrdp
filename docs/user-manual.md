@@ -12,6 +12,7 @@ technical detail behind each feature, see the [other guides](../README.md#docume
 - [What you need](#what-you-need)
 - [Install](#install)
 - [First start](#first-start)
+- [Preview setup guide](#preview-setup-guide)
 - [Connect](#connect)
 - [The controller](#the-controller)
 - [Common setups](#common-setups)
@@ -52,6 +53,9 @@ Either way you get two apps:
 
 ## First start
 
+These steps cover the upstream Homebrew and release builds. For this fork's preview,
+follow the [preview setup guide](#preview-setup-guide).
+
 1. Open **macrdpController** from Applications. It's a menu-bar app, so nothing appears in the
    Dock; look for a small **display icon** in the menu bar (dimmed while the server is stopped).
    If you can't see it, it may be hidden behind the notch or by the menu bar settings in
@@ -74,6 +78,32 @@ The server now starts by itself whenever you log in.
 > **After a reboot, someone has to log in before you can connect.** macrdp runs inside your user
 > session, which only exists once you've logged in. To get in remotely after a reboot, log in
 > once with macOS Screen Sharing, then connect with Remote Desktop.
+
+## Preview setup guide
+
+Install both apps from the same [preview build](https://github.com/wakewon/macrdp/actions/workflows/session-mobile.yml)
+in Applications. Open **macrdpController**. On a fresh installation the guide opens once.
+If you're upgrading or chose **Later**, click the display icon in the menu bar and choose
+**Setup Guide…**.
+
+1. Click **Start Server** if needed. The first start saves your Mac login password in
+   Keychain and installs the login agent.
+2. Click **Open Settings** beside **Screen Recording** to share your desktop. Turn on
+   **macrdp**. If it's missing, drag the **macrdp.app** icon from the guide into the list
+   or use **+** to select it. **Show in Finder** reveals the server app. The controller
+   itself needs neither permission.
+3. Repeat for **Accessibility** so the remote keyboard and mouse work.
+4. Return to the guide or click **Recheck**. This asks the running server to check
+   both permissions without requesting access. **Ask Again** requests just the missing
+   permission. If macOS shows no prompt, use **Open Settings**.
+5. If asked to restart, or if a change still doesn't appear, choose **Restart Server…**
+   when you're at the Mac. **Restarting disconnects active clients.** Review the listening
+   address and network access under **Connection Settings…**.
+
+The controller accepts reports only from the current server process. **Unchecked** means
+there's no current report. At startup the server automatically requests at most one missing
+permission, starting with Screen Recording. Each missing permission gets at most one automatic
+request in 24 hours. Allow at least five seconds between manual requests.
 
 ## Connect
 
@@ -112,6 +142,7 @@ Click the menu-bar icon for the controller's menu:
 |---|---|
 | *macrdp — running (pid …)* | The server's state; a warning appears below it if the server can't start. |
 | **Show macrdp…** | Opens the settings window. |
+| **Setup Guide…** (preview) | Reopens the [setup guide](#preview-setup-guide) to check or request permissions. |
 | **Start** / **Stop** / **Restart** | Starts or stops the server. The first Start sets everything up. |
 | **Re-enter Password…** | Shown if the stored password no longer works (for example after you changed it). |
 | **Quit Controller** | Closes the controller; the server keeps running. |
@@ -337,6 +368,10 @@ relevant lines when you [report an issue](https://github.com/clintcan/macrdp/iss
 
 **Update:** `brew upgrade --cask macrdp`, or install the new DMG over the old apps; then
 **Restart** from the controller. Your settings and permissions are kept.
+
+**Preview updates** keep your settings. An ad-hoc signature can change with every build,
+so macOS may ask you to grant permissions again. Check access at the Mac before relying
+on a remote connection.
 
 **Remove:**
 1. Choose **Stop** in the controller, then **Quit Controller**.

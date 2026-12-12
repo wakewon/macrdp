@@ -36,20 +36,30 @@ server's LaunchAgent label by stripping `.controller` at runtime. **Use the same
 `BUNDLE_PREFIX` here as in `../packaging/`**, or the controller drives the wrong
 agent.
 
-## First-run self-install
+## Preview setup guide
 
-The intended end-user flow is just: drag both apps from the DMG into
-`/Applications`, open the controller, click **Start**. On first Start the
-controller:
+Copy both preview apps to `/Applications` and open **macrdpController**.
+The guide opens once on a fresh installation. To reopen it after an upgrade
+or after choosing **Later**, choose **Setup Guide…** from the display icon in
+the menu bar. Click **Start Server** for the initial setup.
 
-1. **Locates `macrdp.app`** (sibling in the same folder, else `/Applications`,
-   else `~/Applications`).
-2. **Prompts for your macOS account password** and stores it in the Keychain
-   (the headless server reads it from there; written via `security` so there's
-   no read-time Keychain prompt).
-3. **Writes + loads the LaunchAgent** pointing at that server bundle.
-4. **Reminds you to grant** Screen Recording + Accessibility, with a button to
-   open the pane.
+1. The controller looks for `macrdp.app` beside itself, then in `/Applications`
+   and `~/Applications`.
+2. It asks for your Mac account password if needed. Both apps use `security` to
+   access the same Keychain entry.
+3. It writes and loads the LaunchAgent pointing at that server bundle.
+
+Use **Open Settings** for Screen Recording and Accessibility. Drag the guide's
+**macrdp.app** icon into each list or use **+**, then enable the server.
+**Recheck** refreshes both permissions silently. **Ask Again** requests one
+missing permission. macOS may require enabling it manually. **Restart Server…**
+disconnects active clients. An ad-hoc rebuild may need fresh grants.
+
+The server writes `permission-status.json` in `~/Library/Application Support/macrdp/`.
+The controller checks the active LaunchAgent PID and process start time before
+using a report or sending a request via `permission-request.json`. At startup,
+the server requests at most one missing permission, with a 24-hour interval
+per permission across restarts. Manual requests have a five-second cooldown.
 
 No Terminal, no `install-launchagent.sh`. For unattended/MDM deploys there's a
 headless equivalent:
@@ -97,8 +107,8 @@ macrdpController.app/Contents/MacOS/macrdptray --print-paths      # diagnose res
 - **Edit config… · Set/Change Account Password…** — edit flags; (re)store the
   Keychain password.
 - **Open Logs** — opens `~/Library/Logs/macrdp.log`.
-- **Permissions** — Screen Recording / Accessibility with **live ✓ / needs-grant
-  status** (parsed from the server log); clicking opens the System Settings pane.
+- **Setup Guide…** reopens the [preview setup guide](#preview-setup-guide).
+  **Advanced › Permissions** shows the same server report and offers **Refresh status**.
 - **Quit Controller** — quits the menu-bar app only; the server keeps running.
 
 ## Distribution (paid product)

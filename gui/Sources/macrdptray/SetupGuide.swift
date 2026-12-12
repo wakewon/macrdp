@@ -92,7 +92,7 @@ struct SetupGuide: View {
                         .buttonStyle(.link).font(.callout)
                     }
                 }
-                Text(t("分别打开下方两个权限页面。将左侧图标拖入列表，或点「＋」添加 macrdp.app，然后打开开关。",
+                Text(t("依次打开下方两项设置，拖入左侧图标并打开开关。也可以点「＋」添加 macrdp.app。",
                        "Open each pane below. Drag this icon into its list or use + to add macrdp.app, then turn on the switch."))
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
@@ -127,6 +127,8 @@ struct SetupGuide: View {
             }
             Spacer(minLength: 2)
             if allowed == false {
+                Image(systemName: "exclamationmark.circle.fill").foregroundColor(.orange)
+                    .accessibilityLabel(t("待授权", "Needs access"))
                 Button(t("再次请求", "Ask Again")) { model.request(action) }
                     .buttonStyle(.link).font(.callout)
                     .disabled(!model.canRequest(action))
@@ -146,6 +148,10 @@ struct SetupGuide: View {
         if let note = model.note { return note }
         if model.waiting { return t("正在等待服务端确认权限…", "Waiting for the server to check access…") }
         if model.needsRestart {
+            if !model.granted {
+                return t("请确认两项权限都已开启，然后重启一次服务。重启会断开当前连接。",
+                         "Turn on both permissions, then restart once. Active clients will disconnect.")
+            }
             return t("权限已更改。重启服务后生效，当前远程连接会断开。",
                      "Restart to apply changed permissions. This disconnects active clients.")
         }
@@ -156,6 +162,10 @@ struct SetupGuide: View {
         if model.running && model.snapshot == nil {
             return t("等待服务端报告权限。旧版服务请在系统设置中确认。",
                      "Waiting for a permission report. For older servers, check System Settings.")
+        }
+        if model.coolingDown {
+            return t("若未弹出系统提示，请点「打开设置」手动授权。",
+                     "If no prompt appears, use Open Settings to allow access manually.")
         }
         return model.running
             ? t("开启权限后请重新检查。若状态未更新，可手动重启服务。",

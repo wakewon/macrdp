@@ -227,12 +227,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // here, where the user asked for a (re)start anyway. The launch-time
         // rewrite (applicationDidFinishLaunching) leaves launchd on its loaded
         // copy, so reload too when the loaded agent still runs as a daemon.
-        let changed = installLaunchAgent(serverApp: serverApp)
-        if !firstInstall && (changed || loadedAsDaemon()) {
-            reloadAgent()
-        }
-        ensureLoaded()
-        _ = run("/bin/launchctl", ["kickstart", "-k", service])
+        loadAndStart(serverApp: serverApp)
         refreshGlyph()
         if firstInstall && setupWindowController == nil { showSetupGuide() }
     }
@@ -243,6 +238,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func restart() { start() }
+
+    private func loadAndStart(serverApp: URL) {
+        let changed = installLaunchAgent(serverApp: serverApp)
+        let previous = agentState()
+        let reload = previous.loaded && (changed || loadedAsDaemon())
+        if reload { reloadAgent() } else { ensureLoaded() }
+        _ = run("/bin/launchctl", FirstLaunch.startArguments(
+            service: service, running: previous.pid != nil, reloaded: reload))
+    }
 
     func ensureLoaded() {
         guard !agentState().loaded, FileManager.default.fileExists(atPath: plistURL.path) else { return }
@@ -279,9 +283,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return 1
         }
         ensureConfigExists()
-        if installLaunchAgent(serverApp: serverApp) || loadedAsDaemon() { reloadAgent() }
-        ensureLoaded()
-        _ = run("/bin/launchctl", ["kickstart", "-k", service])
+        loadAndStart(serverApp: serverApp)
         print("installed: \(plistURL.path) -> \(serverApp.path)")
         if !hasKeychainPassword() {
             print("note: Keychain password not set — store it with:")
