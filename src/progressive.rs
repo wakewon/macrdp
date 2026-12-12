@@ -332,6 +332,22 @@ mod tests {
             blink[i..i + 3].fill(0);
         }
         let delta = encode(512, 320, &blink, Some(&panel), 1).unwrap().unwrap();
+        // Optional independent decoder check in scripts/test-progressive-freerdp.sh.
+        if let Some(dir) = std::env::var_os("MACRDP_PROGRESSIVE_FIXTURES") {
+            let dir = std::path::PathBuf::from(dir);
+            std::fs::write(dir.join("panel.rfx"), &seed).unwrap();
+            std::fs::write(dir.join("caret.rfx"), &delta).unwrap();
+            // A grayscale panel alone cannot expose swapped chroma planes.
+            let mut color = blink.clone();
+            for row in 256..320 {
+                let start = row * 512 * 4;
+                for px in color[start..start + 64 * 4].chunks_exact_mut(4) {
+                    px.copy_from_slice(&[37, 112, 225, 255]);
+                }
+            }
+            let swatch = encode(512, 320, &color, Some(&blink), 2).unwrap().unwrap();
+            std::fs::write(dir.join("swatch.rfx"), swatch).unwrap();
+        }
         println!(
             "synthetic UI bytes: BGRA {}, Progressive {}, caret {}",
             panel.len(),
