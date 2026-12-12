@@ -1332,9 +1332,14 @@ fn build_test_server_with_gfx(port: u16, gfx: crate::h264::Gfx) -> RdpServer {
 
 #[cfg(target_os = "macos")] // crate::h264 is macOS-only
 fn test_gfx() -> crate::h264::Gfx {
+    test_gfx_at(crate::capture::SharedDesktopSize::new(1024, 768))
+}
+
+#[cfg(target_os = "macos")]
+fn test_gfx_at(size: crate::capture::SharedDesktopSize) -> crate::h264::Gfx {
     use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64};
     crate::h264::Gfx::new(
-        crate::capture::SharedDesktopSize::new(1024, 768),
+        size,
         30,
         5_000_000,
         2.0,
@@ -2911,7 +2916,8 @@ async fn progressive_client_decodes_a_desktop_and_one_changed_tile() -> Result<(
             let r = &update.destination_rectangle;
             assert_eq!((r.right - r.left, r.bottom - r.top), (TILE, TILE));
             assert_eq!(update.data.len(), usize::from(TILE).pow(2) * 4);
-            let [b, g, red, a] = BGRA[received.completed];
+            let is_patch = (1..=2).contains(&received.completed) && (r.left, r.top) == PATCH;
+            let [b, g, red, a] = BGRA[usize::from(is_patch)];
             for pixel in update.data.chunks_exact(4) {
                 assert!(
                     pixel
@@ -2930,7 +2936,8 @@ async fn progressive_client_decodes_a_desktop_and_one_changed_tile() -> Result<(
     }
 
     init_tracing();
-    let gfx = test_gfx().with_progressive(true);
+    let size = crate::capture::SharedDesktopSize::new(WIDTH, HEIGHT);
+    let gfx = test_gfx_at(size.clone()).with_progressive(true);
     let mut server = build_test_server_with_gfx(0, gfx.clone());
     let (client_io, server_io) = tokio::io::duplex(256 * 1024);
     tokio::task::LocalSet::new()
@@ -2959,15 +2966,10 @@ async fn progressive_client_decodes_a_desktop_and_one_changed_tile() -> Result<(
             assert!(gfx.pipeline_ready());
 
             // Include capture row padding to exercise the server's repacking.
-            let stride = usize::from(WIDTH) * 4 + 16;
+            let mut stride = usize::from(WIDTH) * 4 + 16;
             let mut pixels = BGRA[0].repeat(stride / 4 * usize::from(HEIGHT));
-            let mut expected: Vec<_> = (0..WIDTH)
-                .step_by(64)
-                .flat_map(|x| (0..HEIGHT).step_by(64).map(move |y| (x, y)))
-                .collect();
-            for frame in 0..2 {
+            for frame in 0..4 {
                 if frame == 1 {
-                    expected = vec![PATCH];
                     for row in PATCH.1..PATCH.1 + TILE {
                         let start = usize::from(row) * stride + usize::from(PATCH.0) * 4;
                         for pixel in
@@ -2976,8 +2978,29 @@ async fn progressive_client_decodes_a_desktop_and_one_changed_tile() -> Result<(
                             pixel.copy_from_slice(&BGRA[1]);
                         }
                     }
+                } else if frame == 2 {
+                    // A client restore on a completely static screen. The
+                    // retained pixels must repaint even with an empty diff.
+                    assert!(!gfx.progressive_repaint_pending(false));
+                    assert!(gfx.progressive_repaint_pending(true));
+                } else if frame == 3 {
+                    // Keep the confirmed graphics channel across a rotation.
+                    size.set(HEIGHT, WIDTH);
+                    gfx.reset_for_live_resize();
+                    stride = usize::from(HEIGHT) * 4 + 16;
+                    pixels = BGRA[0].repeat(stride / 4 * usize::from(WIDTH));
                 }
+                let (w, h) = size.get();
+                let expected: Vec<_> = if frame == 1 {
+                    vec![PATCH]
+                } else {
+                    (0..w)
+                        .step_by(64)
+                        .flat_map(|x| (0..h).step_by(64).map(move |y| (x, y)))
+                        .collect()
+                };
                 assert!(gfx.submit_bgra(&pixels, stride, false, false)?);
+                assert!(!gfx.progressive_repaint_pending(false));
                 pump_until(
                     &mut framed,
                     &mut channels,
@@ -2995,11 +3018,18 @@ async fn progressive_client_decodes_a_desktop_and_one_changed_tile() -> Result<(
             }
             let state = received.lock().unwrap();
             println!(
-                "Progressive payloads for a solid 1024x768 desktop and a 64x64 repaint: {:?}",
+                "Progressive payloads for 1024x768, a 64x64 repaint, restore and rotation: {:?}",
                 state.payloads
             );
             assert!(state.payloads[1] < state.payloads[0]);
             assert!(!server_task.is_finished());
+            ironrdp_server::ConnectionHandler::on_disconnected(
+                &mut gfx.clone(),
+                "127.0.0.1:3390".parse()?,
+                Duration::ZERO,
+                None,
+            );
+            assert!(!gfx.pipeline_ready());
             server_task.abort();
             anyhow::Ok(())
         })

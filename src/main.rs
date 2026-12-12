@@ -529,7 +529,8 @@ struct Args {
 
     /// Use legacy bitmap updates only. By default EGFX uses VideoToolbox
     /// AVC420 or, for eligible single-screen clients that disable AVC,
-    /// RemoteFX Progressive. Config key: ENABLE_H264=0.
+    /// RemoteFX Progressive. ENABLE_H264=0 disables both. Set
+    /// DISABLE_PROGRESSIVE=1 to keep AVC and skip only Progressive.
     /// macOS-only.
     #[arg(long = "no-h264", action = clap::ArgAction::SetFalse)]
     enable_h264: bool,
@@ -540,7 +541,7 @@ struct Args {
     #[allow(dead_code)]
     enable_h264_compat: bool,
 
-    /// Target H.264 bitrate in megabits/sec (H.264 only).
+    /// H.264 target or Progressive pacing rate in megabits/sec.
     /// Default 6. Raising it sharpens detail at the cost of bigger per-frame
     /// writes, which can fill the socket buffer and delay audio on a
     /// constrained link (e.g. Wi-Fi); try 8–12 if you have headroom.
@@ -850,8 +851,8 @@ struct Args {
     /// rescaling it (client-side rescaling on mstsc costs typing latency and,
     /// with H.264, contributes to audio drift). Applies when mirroring
     /// the primary display without --width/--height/--hidpi, and on
-    /// --virtual-display (where the virtual display is re-moded to the
-    /// client's size — --width/--height are its initial size, not a pin).
+    /// --virtual-display (created at the negotiated size and resized
+    /// in place when requested; --width/--height are fallback values).
     /// Pass this to always serve the size resolved at startup (the Mac
     /// display's native size, or the --width/--height virtual display size)
     /// and let the client scale.
@@ -4169,8 +4170,9 @@ async fn async_main() -> Result<()> {
     // over TLS. ironrdp_acceptor's accept_credssp reads our set_credentials
     // and validates the client's NTLM response against it.
     #[cfg(target_os = "macos")]
-    let gfx_factory: Option<Box<dyn ironrdp_server::GfxServerFactory>> =
-        gfx.map(|g| Box::new(g) as Box<dyn ironrdp_server::GfxServerFactory>);
+    let gfx_factory: Option<Box<dyn ironrdp_server::GfxServerFactory>> = gfx
+        .clone()
+        .map(|g| Box::new(g) as Box<dyn ironrdp_server::GfxServerFactory>);
     #[cfg(not(target_os = "macos"))]
     let gfx_factory: Option<Box<dyn ironrdp_server::GfxServerFactory>> = None;
 
@@ -4244,6 +4246,11 @@ async fn async_main() -> Result<()> {
         ))));
     }
     hooks.push(Box::new(display_awake::AwakeHook));
+    #[cfg(target_os = "macos")]
+    if let Some(gfx) = gfx {
+        // Abrupt disconnects can bypass the EGFX DVC close callback.
+        hooks.push(Box::new(gfx));
+    }
     if args.virtual_display {
         hooks.push(Box::new(session_tracker));
     }

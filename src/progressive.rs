@@ -17,6 +17,9 @@ use ironrdp_pdu::codecs::rfx::RfxRectangle;
 
 const TILE: usize = TILE_DIM as usize;
 
+// Matches MAX_REGION_CLIPPING_WORK in ironrdp_graphics::progressive.
+const MAX_REGION_CLIPPING_WORK: u64 = 1 << 20;
+
 // The usual RemoteFX base factors in *progressive* band order. IronRDP's
 // rgba_to_ycbcr returns centered integer samples and encode_first_pass
 // divides by 2^(factor - 6). No fixed-point shift is needed here. The zero
@@ -33,6 +36,85 @@ const BASE: ComponentCodecQuant = ComponentCodecQuant {
     lh1: 8,
     hh1: 9,
 };
+
+/// Plan the entire region before encoding so a fragmented delta can be
+/// widened without throwing away compressed tiles or encoding them twice.
+fn damage_rects(
+    width: u16,
+    height: u16,
+    bgra: &[u8],
+    previous: Option<&[u8]>,
+) -> Vec<RfxRectangle> {
+    let full = RfxRectangle {
+        x: 0,
+        y: 0,
+        width,
+        height,
+    };
+    let Some(reference) = previous else {
+        return vec![full];
+    };
+    let stride = usize::from(width) * 4;
+    let mut dirty_tiles = 0u64;
+    let mut rects: Vec<RfxRectangle> = Vec::new();
+    for y in (0..height).step_by(TILE) {
+        let h = (height - y).min(TILE_DIM);
+        for x in (0..width).step_by(TILE) {
+            let w = (width - x).min(TILE_DIM);
+            let start = usize::from(y) * stride + usize::from(x) * 4;
+            let unchanged = (0..usize::from(h)).all(|row| {
+                let i = start + row * stride;
+                let end = i + usize::from(w) * 4;
+                bgra[i..end] == reference[i..end]
+            });
+            if unchanged {
+                continue;
+            }
+            dirty_tiles += 1;
+
+            // MS-RDPEGFX 2.2.4.2.1.5 requires all rectangles to be covered
+            // by tiles. Merge adjacent tiles on a row, never across holes.
+            if let Some(last) = rects.last_mut() {
+                if last.y == y && last.x + last.width == x {
+                    last.width += w;
+                    continue;
+                }
+            }
+            rects.push(RfxRectangle {
+                x,
+                y,
+                width: w,
+                height: h,
+            });
+        }
+    }
+    if dirty_tiles == u64::from(width.div_ceil(TILE_DIM)) * u64::from(height.div_ceil(TILE_DIM)) {
+        return vec![full];
+    }
+
+    // The decoder scans existing runs on each insertion, then the union
+    // once per tile. Disjoint horizontal runs give an upper bound on both.
+    let runs = rects.len() as u64;
+    let work = runs * (runs + 1) / 2 + runs * dirty_tiles;
+    if work <= MAX_REGION_CLIPPING_WORK {
+        return rects;
+    }
+    // The bounding box keeps the tile-aligned origin and clipped edges.
+    // The encoder will include every intervening tile from the current image.
+    let (mut left, mut top, mut right, mut bottom) = (width, height, 0, 0);
+    for rect in rects {
+        left = left.min(rect.x);
+        top = top.min(rect.y);
+        right = right.max(rect.x + rect.width);
+        bottom = bottom.max(rect.y + rect.height);
+    }
+    vec![RfxRectangle {
+        x: left,
+        y: top,
+        width: right - left,
+        height: bottom - top,
+    }]
+}
 
 /// Encode a tightly packed top-down BGRA frame. Start each surface with
 /// `previous = None` and index 0. Retain the previous snapshot and index
@@ -53,57 +135,24 @@ pub(crate) fn encode(
     if previous == Some(bgra) {
         return Ok(None);
     }
-
+    let rects = damage_rects(width, height, bgra, previous);
     // Keep compressed planes together. Build borrowing PDU fields only
     // after the buffer has finished growing. A component length is a u16.
     let mut planes = Vec::new();
     let mut offsets = Vec::new();
     let mut scratch = vec![0; usize::from(u16::MAX)];
-    let mut rects: Vec<RfxRectangle> = Vec::new();
-    for y in (0..height).step_by(TILE) {
-        let h = (height - y).min(TILE_DIM);
-        for x in (0..width).step_by(TILE) {
-            let w = (width - x).min(TILE_DIM);
-            let start = usize::from(y) * stride + usize::from(x) * 4;
-            if let Some(reference) = previous {
-                let unchanged = (0..usize::from(h)).all(|row| {
-                    let i = start + row * stride;
-                    let end = i + usize::from(w) * 4;
-                    bgra[i..end] == reference[i..end]
-                });
-                if unchanged {
-                    continue;
-                }
+    for rect in &rects {
+        let right = rect.x + rect.width;
+        let bottom = rect.y + rect.height;
+        for y in (rect.y..bottom).step_by(TILE) {
+            let h = (bottom - y).min(TILE_DIM);
+            for x in (rect.x..right).step_by(TILE) {
+                let w = (right - x).min(TILE_DIM);
+                let start = usize::from(y) * stride + usize::from(x) * 4;
+                let bounds = encode_tile(&bgra[start..], stride, w, h, &mut scratch, &mut planes)?;
+                offsets.push((x / TILE_DIM, y / TILE_DIM, bounds));
             }
-            let bounds = encode_tile(&bgra[start..], stride, w, h, &mut scratch, &mut planes)?;
-            offsets.push((x / TILE_DIM, y / TILE_DIM, bounds));
-
-            // MS-RDPEGFX 2.2.4.2.1.5 requires all rectangles to be covered
-            // by tiles. Merge adjacent tiles on a row, never across holes.
-            if let Some(last) = rects.last_mut() {
-                if last.y == y && last.x + last.width == x {
-                    last.width += w;
-                    continue;
-                }
-            }
-            rects.push(RfxRectangle {
-                x,
-                y,
-                width: w,
-                height: h,
-            });
         }
-    }
-    if offsets.len()
-        == usize::from(width.div_ceil(TILE_DIM)) * usize::from(height.div_ceil(TILE_DIM))
-    {
-        rects.clear();
-        rects.push(RfxRectangle {
-            x: 0,
-            y: 0,
-            width,
-            height,
-        });
     }
     let tiles = offsets
         .into_iter()
@@ -297,6 +346,62 @@ mod tests {
         let mut coords: Vec<_> = tiles.iter().map(|t| (t.x_idx, t.y_idx)).collect();
         coords.sort_unstable();
         assert_eq!(coords, [(0, 0), (1, 0), (3, 0), (3, 1)]);
+    }
+
+    #[test]
+    fn fragmented_4k_delta_decodes_within_clipping_budget() {
+        // Skip the first tile row and column. The remaining 59×33
+        // checkerboard has 974 isolated runs, over the decoder's budget.
+        let (w, h) = (3840u16, 2160u16);
+        let stride = usize::from(w) * 4;
+        let before = vec![128; stride * usize::from(h)];
+        let mut after = before.clone();
+        for y in TILE_DIM..h {
+            for x in (TILE_DIM..w).step_by(TILE) {
+                if (x / TILE_DIM + y / TILE_DIM) % 2 == 0 {
+                    let start = usize::from(y) * stride + usize::from(x) * 4;
+                    after[start..start + TILE * 4].fill(220);
+                }
+            }
+        }
+        let data = encode(w, h, &after, Some(&before), 1).unwrap().unwrap();
+        let blocks = decode_progressive_stream(&data).unwrap();
+        let ProgressiveBlock::Region(region) = &blocks[1] else {
+            panic!("missing progressive region");
+        };
+        assert_eq!(
+            region.rects,
+            [RfxRectangle {
+                x: TILE_DIM,
+                y: TILE_DIM,
+                width: w - TILE_DIM,
+                height: h - TILE_DIM,
+            }]
+        );
+        let tiles = ProgressiveDecoder::new()
+            .decode_bitmap(1, 0, w, h, &data)
+            .unwrap();
+        assert_eq!(tiles.len(), 59 * 33);
+        for tile in tiles {
+            // Every hole must have real pixels, including the clipped last row.
+            let left = tile.x_idx * TILE_DIM;
+            let top = tile.y_idx * TILE_DIM;
+            assert_eq!(
+                tile.update_rectangles,
+                [ExclusiveRectangle {
+                    left,
+                    top,
+                    right: left + TILE_DIM,
+                    bottom: h.min(top + TILE_DIM),
+                }]
+            );
+            let expected = if (tile.x_idx + tile.y_idx) % 2 == 0 {
+                220
+            } else {
+                128
+            };
+            assert!(tile.pixels[0].abs_diff(expected) <= 2);
+        }
     }
 
     #[test]

@@ -42,7 +42,33 @@ struct Encoder {
     next_at: Option<Instant>,
 }
 
+/// A late or missing old ACK must not throttle every future frame. On
+/// reliable EGFX, decoding a later frame shows progress past earlier ones.
+#[derive(Default)]
+struct RecentFrames {
+    ids: [Option<u32>; 2],
+}
+
+impl RecentFrames {
+    fn sent(&mut self, id: u32) {
+        self.ids = [self.ids[1], Some(id)];
+    }
+
+    fn acknowledged(&mut self, id: u32, suspended: bool) {
+        for slot in &mut self.ids {
+            if suspended || slot.is_some_and(|sent| id.wrapping_sub(sent) < 1 << 31) {
+                *slot = None;
+            }
+        }
+    }
+
+    fn full(&self) -> bool {
+        self.ids.iter().all(Option::is_some)
+    }
+}
+
 struct Queue {
+    recent: RecentFrames,
     // None while the worker owns the encoder. The idle handoff and the
     // last check for a pending frame happen under the same lock.
     idle: Option<Encoder>,
@@ -65,6 +91,9 @@ impl Drop for Output {
     fn drop(&mut self) {
         // Never join under the connection lock. The worker can be waiting
         // for the pipeline mutex held by the on_close/on_ready callback.
+        // Serialize cancellation with the final enqueue. IronRDP drains
+        // old connection events before the next client starts.
+        let _guard = self.0.queue.lock().unwrap_or_else(|e| e.into_inner());
         self.0.cancelled.store(true, Ordering::Release);
     }
 }
@@ -78,6 +107,7 @@ impl Output {
     ) -> Self {
         Self(Arc::new(Session {
             queue: Mutex::new(Queue {
+                recent: RecentFrames::default(),
                 idle: Some(Encoder::default()),
                 pending: None,
             }),
@@ -88,6 +118,15 @@ impl Output {
             sender,
             epoch: Instant::now(),
         }))
+    }
+
+    pub(super) fn acknowledged(&self, id: u32, suspended: bool) {
+        self.0
+            .queue
+            .lock()
+            .unwrap()
+            .recent
+            .acknowledged(id, suspended);
     }
 
     pub(super) fn submit(&self, bgra: &[u8], stride: usize, repaint: bool) -> Result<()> {
@@ -145,7 +184,12 @@ impl Session {
                 // ACKs belonging to a surface destroyed by a rotation.
                 let busy = encoder.surface.is_some() && {
                     let server = self.handle.lock().unwrap();
-                    if server.should_backpressure() && start.elapsed() >= Duration::from_secs(5) {
+                    // The server tracks each ACK individually. Bound its
+                    // outstanding map even when it has no hard credit limit.
+                    if server.frames_in_flight() >= 64
+                        || (server.should_backpressure()
+                            && start.elapsed() >= Duration::from_secs(5))
+                    {
                         // A client can abandon an unacknowledged frame on
                         // minimize. Rebuild once with the latest full image.
                         warn!("EGFX Progressive frame credit stalled; resetting the surface");
@@ -154,7 +198,8 @@ impl Session {
                     } else {
                         server.should_backpressure()
                             || (server.frames_in_flight() >= 2
-                                && start.elapsed() < Duration::from_millis(500))
+                                && start.elapsed() < Duration::from_millis(500)
+                                && self.queue.lock().unwrap().recent.full())
                     }
                 };
                 if !busy && encoder.next_at.is_none_or(|at| at <= Instant::now()) {
@@ -226,11 +271,20 @@ impl Session {
         let messages =
             encode_dvc_messages(channel, server.drain_output(), ChannelFlags::SHOW_PROTOCOL)
                 .map_err(|e| anyhow!("framing Progressive update: {e}"))?;
+        let mut queue = self.queue.lock().unwrap();
+        if self.cancelled.load(Ordering::Acquire) {
+            return Ok(());
+        }
         self.sender
             .send(ServerEvent::Egfx(EgfxServerMessage::SendMessages {
                 messages,
             }))
             .map_err(|_| anyhow!("EGFX sender closed"))?;
+        if encoder.index == 0 {
+            queue.recent = RecentFrames::default();
+        }
+        queue.recent.sent(id);
+        drop(queue);
         drop(server);
         debug!(id, bytes, w, h, "EGFX shipped Progressive frame");
         if let Some(s) = crate::stats::global() {
@@ -246,6 +300,29 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_old_acks_do_not_throttle_a_restored_desktop() {
+        let mut recent = RecentFrames::default();
+        recent.sent(u32::MAX - 1);
+        recent.sent(u32::MAX);
+        assert!(recent.full());
+        // After a timeout, send the latest capture. Only that ACK arrives.
+        recent.sent(0);
+        recent.acknowledged(0, false);
+        assert!(!recent.full());
+        recent.sent(1);
+        assert!(!recent.full());
+        recent.sent(2);
+        recent.acknowledged(u32::MAX, false);
+        assert!(recent.full());
+        recent.acknowledged(1, false);
+        assert!(!recent.full());
+        recent.sent(3);
+        assert!(recent.full());
+        recent.acknowledged(2, true);
+        assert!(!recent.full());
+    }
 
     #[test]
     fn pace_big_updates_but_keep_small_updates_responsive() {

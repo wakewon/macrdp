@@ -3539,6 +3539,20 @@ pub(crate) mod macos {
                     }
                 }
 
+                // Progressive can lose a surface while the desktop is static.
+                // SCK may deliver only idle notices, so repaint the last valid
+                // capture without waiting for the next pixel change.
+                if self.last_frame.is_some()
+                    && !self.pending_resize.has_pending()
+                    && self
+                        .gfx
+                        .as_ref()
+                        .is_some_and(|gfx| gfx.progressive_repaint_pending(self.was_suppressed))
+                {
+                    self.was_suppressed = false;
+                    self.send_held_frame();
+                }
+
                 // While a flush burst OR a debounced resize is pending, don't
                 // block indefinitely on SCK: it stops delivering frames on a
                 // static screen, so wait at most one frame interval before

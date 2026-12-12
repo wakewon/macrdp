@@ -4240,7 +4240,22 @@ impl Gfx {
         Ok(())
     }
 
-    /// Whether this connection's H.264 pipeline is up.
+    /// A static screen may send no further samples after a client restore,
+    /// capability re-advertisement or manual resync. Re-submit the retained
+    /// capture once. A successful submit consumes need_keyframe.
+    pub(crate) fn progressive_repaint_pending(&self, resumed: bool) -> bool {
+        let mut guard = self.ctx.lock().unwrap();
+        let Some(ctx) = guard.as_mut() else {
+            return false;
+        };
+        if !ctx.is_ready || ctx.client_supports_avc {
+            return false;
+        }
+        ctx.need_keyframe |= resumed;
+        ctx.need_keyframe
+    }
+
+    /// Whether this connection's graphics pipeline is up.
     pub(crate) fn pipeline_ready(&self) -> bool {
         self.ctx
             .lock()
@@ -4766,6 +4781,25 @@ impl Gfx {
     }
 }
 
+impl ironrdp_server::ConnectionHandler for Gfx {
+    fn on_disconnected(
+        &mut self,
+        _peer: std::net::SocketAddr,
+        _duration: Duration,
+        _error: Option<&ironrdp_server::ServerError>,
+    ) -> ironrdp_server::PostConnectionAction {
+        // This runs for the served connection before handing off to its
+        // successor. A closed socket need not send a DRDYNVC Close PDU.
+        if let Some(ctx) = self.ctx.lock().unwrap().as_mut() {
+            if !ctx.client_supports_avc {
+                ctx.is_ready = false;
+                ctx.progressive = None;
+            }
+        }
+        ironrdp_server::PostConnectionAction::Continue
+    }
+}
+
 impl GfxServerFactory for Gfx {
     fn build_gfx_handler(&self, _ctx: GfxContext) -> Box<dyn GraphicsPipelineHandler> {
         // We override build_server_with_handle, so this is only a safety stub.
@@ -4943,8 +4977,8 @@ impl GraphicsPipelineHandler for GfxHandler {
             return true;
         };
         // The confirmed set wins over AVC flags in lower-priority sets.
-        if progressive_output::supported(negotiated) {
-            ctx.client_supports_avc = false;
+        if !matches!(negotiated, CapabilitySet::V10_1) {
+            ctx.client_supports_avc &= caps_indicate_avc(std::slice::from_ref(negotiated));
         }
         if ctx.client_supports_avc
             || (ctx.progressive_allowed && progressive_output::supported(negotiated))
@@ -4974,6 +5008,10 @@ impl GraphicsPipelineHandler for GfxHandler {
         if let Some(ctx) = self.ctx.lock().unwrap().as_mut() {
             ctx.last_ack_at = Instant::now();
             ctx.acks_suspended = queue_depth == 0xFFFF_FFFF;
+            if let Some(output) = &ctx.progressive {
+                output.acknowledged(frame_id, ctx.acks_suspended);
+                return;
+            }
             // Lossless text refinement: an ack frees the next chunk.
             let refine_frame = {
                 let mut r = ctx.refine.lock().unwrap();
@@ -8776,6 +8814,33 @@ mod tests {
         *gfx.ctx.lock().unwrap() = None;
         assert!(!gfx.pipeline_ready());
         assert!(!gfx.pipeline_pending());
+    }
+
+    #[test]
+    fn negotiated_avc_disabled_overrides_a_lower_caps_avc_signal() {
+        let gfx = gfx_with_context();
+        let mut handler = GfxHandler {
+            ctx: gfx.ctx.clone(),
+        };
+        let older = CapabilitySet::V10_3 {
+            flags: CapabilitiesV103Flags::AVC_DISABLED,
+        };
+        let supported = CapabilitySet::V10_4 {
+            flags: CapabilitiesV104Flags::AVC_DISABLED,
+        };
+        {
+            let mut guard = gfx.ctx.lock().unwrap();
+            let ctx = guard.as_mut().unwrap();
+            ctx.progressive_allowed = true;
+            ctx.client_supports_avc = caps_indicate_avc(&[older.clone(), avc_ready()]);
+            assert!(ctx.client_supports_avc);
+        }
+        assert!(!handler.accept_capabilities(&older));
+        assert!(!gfx.pipeline_ready());
+        assert!(handler.accept_capabilities(&supported));
+        handler.on_ready(&supported);
+        assert!(gfx.pipeline_ready());
+        assert!(gfx.progressive_repaint_pending(false));
     }
 
     /// After the graphics channel closes the client no longer shows our
