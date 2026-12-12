@@ -144,11 +144,13 @@ bitrate, frame rate and network delay.
 
 ![The Display section](images/manual/settings-display.png)
 
-- **Headless virtual display**: the session gets its own display, sized to the client's window,
-  instead of showing the Mac's physical screen. Recommended: the client gets a desktop that fits
-  it, and someone at the Mac isn't disturbed. **Resolution** is its size before a client connects.
-- **Move windows to the remote session while connected**: when you connect, your open windows move
-  to the remote display; when you leave, they come back to the Mac's screen.
+- **Headless virtual display** adds a screen to the Mac desktop after you sign in and removes it
+  when you disconnect. By default it follows the size your client requests, including live resizes.
+  **Resolution** is the fallback size. To keep that size even when you rotate your tablet or resize
+  a window, add `--no-client-resolution` to `EXTRA_FLAGS` in `config.env`.
+- **Move windows to the remote session while connected** gathers open windows onto the remote
+  screen when you connect and back onto the Mac's main screen when you leave. For a one-time
+  move to the remote screen, press **Ctrl+Alt+G**.
 - **Make the remote display the main one while connected**: the Dock and menu bar move to the
   remote display while you're connected, and come back when you leave.
 - **Use all of the client's monitors (experimental)**: with "Use all my monitors" in mstsc, or
@@ -167,6 +169,10 @@ bitrate, frame rate and network delay.
   unlock it automatically when you reconnect. Needs one of the Detach or Blank modes, and
   "Require password" set to *Immediately* in macOS's Lock Screen settings.
 
+As with an external monitor, macOS may move windows or icons when a screen appears, changes
+size or disappears. macrdp tries to restore the original screen arrangement, but individual windows
+may end up in different places. macOS can remember the screen's profile and settings across sessions.
+
 **HiDPI.** In config.env, `VD_HIDPI=auto` gives a Retina client a sharp 2× desktop and other
 clients a normal one (see [Configuration](configuration.md)).
 
@@ -174,10 +180,11 @@ clients a normal one (see [Configuration](configuration.md)).
 
 ![The Media section](images/manual/settings-media.png)
 
-- **H.264 video**: much smoother and lighter on the network than the alternative. Leave it on.
-- **Bitrate**: the most video data per second. With **Adaptive bitrate** on, macrdp lowers it
-  when the network gets congested and raises it again when it clears; leave that on, especially
-  over a VPN.
+- Leave **H.264 video** on. This also lets compatible clients use RemoteFX Progressive when
+  they disable H.264. Turning it off forces legacy bitmaps for every client.
+- **Bitrate** sets the H.264 target. With **Adaptive bitrate** on, macrdp can lower it when
+  the network gets congested and raise it again when it clears. Progressive uses this value
+  to space out updates and can exceed it during large redraws. Legacy bitmaps ignore it.
 - **HiDPI capture**: for the Mac's *physical* screen only (without the virtual display): sends its
   full Retina resolution.
 - **AAC audio**: compresses the sound (about 11× less data) at the cost of ~40–50 ms more delay.
@@ -223,8 +230,8 @@ the Mac could be reached by someone in person. Keep it on power, with the lid op
 laptop: a sleeping Mac doesn't answer connections, and macOS won't stay awake on battery or with
 the lid closed (see [Troubleshooting](#troubleshooting)).
 
-**Connecting over a VPN.** Keep *Adaptive bitrate* on. If video is choppy, lower the bitrate
-ceiling in Media, or turn off the client's Retina option.
+**Connecting over a VPN.** For H.264, keep *Adaptive bitrate* on and try a lower bitrate
+ceiling in Media. Lowering the client's resolution or turning off Retina helps with any codec.
 
 **Several monitors.** Turn on *Use all of the client's monitors*, and in the client choose
 "Use all my monitors" (mstsc) or multiple displays (Windows App). Still experimental: a
@@ -295,8 +302,14 @@ On a Windows keyboard, the Mac's **Cmd** key is the **Windows key**.
 itself within a few seconds. If it doesn't, press **Ctrl+Alt+Shift+R**, or close and reopen the
 client.
 
-**Video is choppy or slow.** Over a VPN, lower the bitrate (Media) or turn off the client's
-Retina option. Heavy work on the Mac itself (a big compile, for instance) also slows the session.
+**Video is choppy or slow.** In **Advanced → Open Logs**, look for `H.264 active`,
+`RemoteFX Progressive active` or `legacy BitmapUpdate` after you connect. Windows App on
+an iPad or Android device can request different video settings from Windows App on a Mac.
+For Progressive, leave *Use all of the client's monitors* off and use the default capture
+and TCP video settings. If Progressive causes display problems, set `DISABLE_PROGRESSIVE=1`
+in `config.env` to use legacy bitmaps for all clients that disable H.264. See
+[Video](video.md#choosing-a-video-codec) for details. Heavy work on the Mac itself, such as
+a big compile, can also slow the session.
 
 **Sessions get choppier over days on a Mac whose monitor is switched off.** A monitor that is off but
 still plugged in can leave macOS's color service busy around the clock. Unplug the monitor (or keep

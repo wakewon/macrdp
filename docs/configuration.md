@@ -22,18 +22,19 @@ packaging side, see [../packaging/README.md](../packaging/README.md).
 --allow-sleep             Let the Mac sleep / auto-lock normally (default
                           is to spawn `caffeinate` so an idle Mac doesn't
                           drop the connection mid-session)
---width / --height        Override autodetected display size
+--width / --height        Override the mirror size or supply the required
+                          fallback dimensions for --virtual-display.
 --hidpi                   Capture the primary display at backing (Retina) pixel
                           resolution instead of logical points (e.g. 3024×1964
                           vs 1512×982) for crisp native pixels. ~4× the pixels;
                           best with H.264. Ignored with --width/--height
                           or --virtual-display. See [video.md](video.md). macOS-only.
---no-client-resolution    Serve the Mac's native size instead of adopting the
-                          resolution the client requests at connect. By default,
-                          when mirroring without --width/--height/--hidpi/
-                          --virtual-display, macrdp serves exactly what the client
-                          asks for (so mstsc presents 1:1, no client-side rescale).
-                          Pass this to serve native and let the client scale.
+--no-client-resolution    Ignore both initial and live client size requests.
+                          By default macrdp follows the client when mirroring
+                          without --width/--height/--hidpi and when serving a
+                          virtual display. Use this flag to keep the mirror at
+                          its native or configured size or the virtual display
+                          at --width × --height and let the client scale.
 --stretch                 On the auto-size path, stretch the Mac screen to fill
                           the client frame. By default, when the client's
                           resolution has a different aspect ratio than the Mac,
@@ -48,10 +49,10 @@ packaging side, see [../packaging/README.md](../packaging/README.md).
                           at the clamped size. Default 4096x2304: a larger
                           H.264 frame is above level 5.2, or wider/taller than
                           mstsc shows (4096).
-                          Each dimension must be in [200, 8192]. No
-                          effect with --no-client-resolution or an explicit
-                          --width/--height/--hidpi/--virtual-display (those pin
-                          the size). Config key: MAX_CLIENT_SIZE.
+                          Each dimension must be in [200, 8192]. Applies to
+                          virtual displays too. Ignored with --no-client-resolution
+                          or when --width/--height/--hidpi pin the mirror size.
+                          Config key: MAX_CLIENT_SIZE.
 --unminimize-on-switch    On Cmd+Tab, un-minimize the target app's window (bring
                           it back from the Dock) instead of just activating the
                           app. Off by default (matches native macOS, which leaves
@@ -118,17 +119,21 @@ packaging side, see [../packaging/README.md](../packaging/README.md).
                           input source is untouched. macOS-only.
 --fps N                   Frame rate cap (default 60, or 15 with --no-h264
                           — see [video.md](video.md) for why H.264 wants the higher rate)
---no-h264                 Send legacy bitmaps only. By default the display is
-                          H.264 over EGFX (AVC420), hardware-encoded via
-                          VideoToolbox, and clients that don't negotiate H.264
-                          get legacy bitmaps. Config key: ENABLE_H264=0.
+--no-h264                 Send legacy bitmaps only (ENABLE_H264=0). By default
+                          macrdp offers H.264 over EGFX and can use RemoteFX
+                          Progressive if the client disables AVC on EGFX 10.4–10.7.
+                          Progressive requires MULTI_MONITOR, CAPTURE_NV12 and
+                          UDP_MIGRATE_EGFX all off. To disable just Progressive,
+                          set DISABLE_PROGRESSIVE=1 in config.env or export
+                          MACRDP_DISABLE_PROGRESSIVE=1 for the CLI.
                           --enable-h264 is still accepted and does nothing.
-                          See [video.md](video.md).
---bitrate N               Target H.264 bitrate in Mbps (default 6; only with
-                          H.264). Raise it (8–12) for sharper detail if
-                          you have bandwidth headroom. With --adaptive-bitrate it
-                          is the ceiling, not a fixed target. Config key: BITRATE
-                          (the menu-bar controller's Media section sets it).
+                          See [video.md](video.md) for the negotiation logs.
+--bitrate N               H.264 target in Mbps (default 6), or a ceiling with
+                          --adaptive-bitrate. Increase to 8–12 for sharper detail
+                          if you have bandwidth headroom. Progressive uses it
+                          to pace updates and can exceed it on large redraws.
+                          Legacy bitmaps ignore it. Config key BITRATE, also
+                          available in the menu-bar controller's Media section.
 --keyframe-interval SECS  H.264 periodic keyframe (IDR) interval in seconds
                           (default 2; only with H.264). Safety net for
                           transient decode glitches; fractional values OK.
@@ -274,11 +279,11 @@ packaging side, see [../packaging/README.md](../packaging/README.md).
                           appear in macrdp.log. Self-rotating. MACRDP_AUDIT_JSON=1
                           enables it at the default <log-dir>/macrdp-audit.log.
                           Config: AUDIT_FILE. See docs/siem-forwarding.md.
---virtual-display         Serve a headless virtual display at --width × --height
-                          instead of mirroring the primary panel — local screen
-                          stays untouched. Requires --width and --height.
---make-primary            Promote the virtual display to system primary (the one
-                          with the menu bar). Only valid with --virtual-display.
+--virtual-display         Attach a display after authentication and release
+                          it on disconnect. Requires --width and --height.
+--make-primary            Give the virtual display the menu bar while connected.
+                          For automatic window gathering too, use
+                          --main-display-while-connected instead.
 --detach-primary          While a client is connected, disable every physical
                           display (backlights off, no menu bar). Restored on
                           disconnect / exit. Only with --virtual-display.
@@ -442,14 +447,21 @@ notes in `docs/known-quirks.md` for the full story and the tuning history.
 
 ## Headless mode
 
-`--virtual-display --width W --height H` allocates a headless display via undocumented `CGVirtualDisplay*` private API and serves it over RDP instead of mirroring the Mac's panel. Behaves like plugging in an external monitor — the remote session gets its own desktop at the requested resolution, and you keep using the Mac locally as normal. Add `--make-primary` to give the virtual display the menu bar so new app windows open there.
+`--virtual-display --width W --height H` attaches a display to the logged-in Mac desktop after authentication and releases it on disconnect. No virtual screen is attached while the server is idle. This uses the undocumented `CGVirtualDisplay*` API.
 
-To go *fully* headless while a client is connected, pick one:
+By default the client chooses the size at connect and can resize the same display mid-session. The required dimensions (`VD_WIDTH` and `VD_HEIGHT` in `config.env`) are the fallback. To keep the display size fixed when a client rotates or resizes its window, add `--no-client-resolution` (`EXTRA_FLAGS="--no-client-resolution"`). For dynamic sizing with a ceiling, use `--max-client-size WxH` (`MAX_CLIENT_SIZE`).
 
-- **`--detach-primary`** — turns the backlight off on every built-in / external panel via `CGSConfigureDisplayEnabled`. Cleanest visually. On some macOS versions / displays the disable transaction succeeds but the panel keeps showing the desktop; if you hit that, switch to:
-- **`--capture-primary`** — takes exclusive `CGDisplayCapture` of every physical display and forces the gamma LUT to map every input to black. Backlight stays on but panels render solid black. Works everywhere capture is allowed; uses only public CG symbols.
+Like plugging in an external monitor, adding, resizing or removing a virtual screen can move windows and desktop icons. macrdp keeps a snapshot of physical screen positions in memory. It tries to restore them on disconnect if the display ids and dimensions still match. In plain extended mode it also checks for changes after attaching or resizing the virtual display. Use `Ctrl+Alt+G` to gather windows on demand or `--restore-windows-on-disconnect` to gather them onto the remote screen at connect and back onto the Mac at disconnect. Neither restores individual window positions.
 
-Both restore the original layout when the last client disconnects, and both auto-revert on `SIGKILL` / panic (no logout required). Pick `--detach-primary` first; fall back to `--capture-primary` if your hardware doesn't honor the disable.
+macrdp reuses stable display identities and no longer saves session sizes. At startup in virtual mode it tries to remove `last-session-size` and `last-session-size.tmp` from `~/Library/Application Support/macrdp/`. It skips symlinks and files outside the old size format. macOS may retain ColorSync profiles and remembered display settings. macrdp leaves these system records, including older profiles, alone. See [macOS gotchas](macos-gotchas.md).
+
+To go *fully* headless while a client is connected, choose one of these options.
+
+- **`--detach-primary`** — turns the backlight off on every built-in / external panel via `CGSConfigureDisplayEnabled`. Some displays keep showing the desktop even if the operation succeeds. In that case try one of the other modes.
+- **`--capture-primary`** — takes exclusive `CGDisplayCapture` of every physical display and forces the gamma LUT to map every input to black. Backlight stays on but panels render solid black. Uses only public CG symbols.
+- **`--shield-primary`** — covers the local screens with opaque black windows while allowing the Mac to lock.
+
+macrdp releases these guards on disconnect. The time needed to re-enable a detached screen depends on the hardware and macOS version.
 
 > **⚠ Security caveat for `--capture-primary`: the Mac cannot be locked while it's engaged.**
 > Choosing Apple menu → Lock Screen (or ⌃⌘Q) appears to work but silently does nothing — the
@@ -479,9 +491,10 @@ Both restore the original layout when the last client disconnects, and both auto
 # Higher frame rate, custom cert dir.
 ./macrdp --fps 30 --cert-dir ~/.macrdp-certs
 
-# Legacy bitmaps only, not H.264 (the default). H.264 has much lower bandwidth
-# and looks crisper on mstsc / Microsoft Remote Desktop / FreeRDP / Thincast;
-# use this only for a client that has trouble with it.
+# Keep H.264 available and skip Progressive on clients that disable AVC.
+MACRDP_DISABLE_PROGRESSIVE=1 ./macrdp
+
+# Force legacy bitmaps for all clients when troubleshooting EGFX.
 ./macrdp --no-h264
 
 # Make Windows shortcuts (Ctrl+C/V/X/…) drive macOS copy/paste; keep VSCode's
@@ -491,10 +504,13 @@ Both restore the original layout when the last client disconnects, and both auto
 # Verbose logs (DEBUG level).
 ./macrdp -v
 
-# Headless virtual display at 1440p — local Mac screen stays available.
+# Use the client's resolution with a 1440p fallback.
 ./macrdp --virtual-display --width 2560 --height 1440
 
-# Same, but the virtual display owns the menu bar (drive it as your main desktop).
+# Keep the virtual display at 1440p across client rotations and resizes.
+./macrdp --virtual-display --width 2560 --height 1440 --no-client-resolution
+
+# Follow the client size and give the virtual display the menu bar.
 ./macrdp --virtual-display --width 2560 --height 1440 --make-primary
 
 # Fully headless on connect: physical panels go dark, revived on disconnect.

@@ -108,7 +108,7 @@ jobs:
         if: matrix.task == 'package'
         run: |
           stage="$RUNNER_TEMP/preview"
-          cp LICENSE-* "$stage/"
+          cp LICENSE-* docs/session-mobile.zh-CN.md "$stage/"
           ln -s /Applications "$stage/Applications"
           name="macrdp-arm64-adhoc-${GITHUB_SHA:0:12}.dmg"
           mkdir -p dist/preview

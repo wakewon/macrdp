@@ -4,13 +4,15 @@
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-buy%20me%20a%20coffee-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/clintcan)
 
+**Fork preview** · [按连接创建虚拟屏与移动端压缩说明](docs/session-mobile.zh-CN.md) · [Apple Silicon preview builds](https://github.com/wakewon/macrdp/actions/workflows/session-mobile.yml)
+
 A native RDP server for macOS, written in Rust on top of [IronRDP]. Connect from `mstsc`, the Windows App / Microsoft Remote Desktop, or FreeRDP and drive your Mac — authenticated against your local Mac account (NLA/CredSSP, TLS). What you get:
 
-- **Desktop:** H.264 video (hardware-encoded, on by default, with optional adaptive bitrate) or legacy bitmaps; keyboard (non-US layouts auto-detected) and mouse with the real cursor shape; the session follows your client's resolution.
+- **Desktop:** H.264 video (hardware-encoded, on by default, with optional adaptive bitrate), RemoteFX Progressive for compatible AVC-disabled clients, or legacy bitmaps; keyboard (non-US layouts auto-detected) and mouse with the real cursor shape; the session follows your client's resolution.
 - **Clipboard & files:** text, images and rich text both ways; copy files and folders between Mac and Windows.
 - **Audio:** Mac audio to the client; the client's microphone as a real Mac input device *(experimental)*.
 - **Devices from the client:** drives mounted in Finder (read-write), smart cards for macOS apps, the webcam as a real Mac camera, and USB devices *(experimental)*.
-- **Headless:** serve a virtual display so the Mac needs no monitor, with the physical screen blanked while you're connected.
+- **Headless:** create a virtual display on connection, resize it with the client and release it on disconnect. Optionally blank the physical screen during the session.
 
 This is the macOS equivalent of `xrdp`. Not a client, not a VNC bridge.
 
