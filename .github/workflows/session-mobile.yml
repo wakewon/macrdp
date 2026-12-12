@@ -146,7 +146,13 @@ jobs:
           mkdir -p dist/preview
           cd dist/preview
           hdiutil create -volname "macrdp preview" -srcfolder "$stage" -format UDZO "$name"
-          hdiutil verify "$name"
+          # The runner may still have a newly created image open. Retry
+          # verification briefly, and never upload an unverified image.
+          for attempt in 1 2 3 4; do
+            if hdiutil verify "$name"; then break; fi
+            if [[ "$attempt" == 4 ]]; then exit 1; fi
+            sleep "$((attempt * 2))"
+          done
           shasum -a 256 "$name" > "$name.sha256"
           cat "$name.sha256"
       - name: Upload preview
