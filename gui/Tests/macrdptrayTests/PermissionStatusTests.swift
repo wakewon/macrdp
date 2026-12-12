@@ -127,7 +127,11 @@ final class PermissionStatusTests: XCTestCase {
 
     func testOnlyExplicitRequestsOpenTheMatchingPrivacyPane() {
         XCTAssertNil(PermissionAction.check.privacyURL)
-        XCTAssertEqual(PermissionAction.screen.privacyURL?.query, "Privacy_ScreenCapture")
-        XCTAssertEqual(PermissionAction.accessibility.privacyURL?.query, "Privacy_Accessibility")
+        // System Settings uses a nonhierarchical URL. Foundation can
+        // return nil for .query even when the full pane URL is correct.
+        XCTAssertEqual(PermissionAction.screen.privacyURL?.absoluteString,
+                       "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+        XCTAssertEqual(PermissionAction.accessibility.privacyURL?.absoluteString,
+                       "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
     }
 }
