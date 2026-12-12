@@ -43,6 +43,18 @@ jobs:
           sudo apt-get install -y --no-install-recommends freerdp3-dev pkg-config
           scripts/test-progressive-freerdp.sh
 
+  controller:
+    if: github.repository == 'wakewon/macrdp'
+    name: Test setup guide and app drag
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Test the Swift controller
+        run: swift test --package-path gui
+
   macos:
     if: github.repository == 'wakewon/macrdp'
     name: ${{ matrix.task }} (macOS arm64)
@@ -109,6 +121,18 @@ jobs:
           test -d "$resources/macrdp-mic.driver"
           codesign --verify --deep --strict "$APP_DIR/macrdp.app"
           codesign --verify --deep --strict "$APP_DIR/macrdpController.app"
+
+      - name: Render setup guide previews with sample data
+        if: matrix.task == 'package'
+        run: |
+          "$RUNNER_TEMP/preview/macrdpController.app/Contents/MacOS/macrdptray" --render-setup "$RUNNER_TEMP/guide"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: matrix.task == 'package'
+        with:
+          name: setup-guide
+          path: ${{ runner.temp }}/guide/*.png
+          if-no-files-found: error
+          retention-days: 30
 
       # Use hdiutil directly to avoid interactive Finder automation in CI.
       # These ad-hoc builds lack USB and camera entitlements and notarization.
