@@ -2864,3 +2864,144 @@ async fn a_client_without_avc_is_declined_and_stays_connected() -> anyhow::Resul
     assert!(still_served, "the declined client's connection ended");
     Ok(())
 }
+
+/// Exercise the non-AVC graphics path all the way through DRDYNVC, including
+/// the real client's Progressive decoder and its EndFrame acknowledgement.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn progressive_client_decodes_a_desktop_and_one_changed_tile() -> Result<()> {
+    use ironrdp_dvc::DrdynvcClient;
+    use ironrdp_egfx::client::{BitmapUpdate, GraphicsPipelineClient, GraphicsPipelineHandler};
+    use ironrdp_egfx::pdu::{CapabilitiesV104Flags, CapabilitySet, WireToSurface2Pdu};
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    const WIDTH: u16 = 1024;
+    const HEIGHT: u16 = 768;
+    const TILE: u16 = 64;
+    const PATCH: (u16, u16) = (3 * TILE, 7 * TILE);
+    const BGRA: [[u8; 4]; 2] = [[30, 110, 215, 255], [227, 20, 35, 255]];
+
+    #[derive(Default)]
+    struct Received {
+        confirmed: bool,
+        completed: usize,
+        payloads: Vec<usize>,
+        origins: Vec<(u16, u16)>,
+    }
+    struct Client(Arc<Mutex<Received>>);
+    impl GraphicsPipelineHandler for Client {
+        fn capabilities(&self) -> Vec<CapabilitySet> {
+            vec![CapabilitySet::V10_4 {
+                flags: CapabilitiesV104Flags::SMALL_CACHE | CapabilitiesV104Flags::AVC_DISABLED,
+            }]
+        }
+
+        fn on_capabilities_confirmed(&mut self, caps: &CapabilitySet) {
+            assert_eq!(caps, &self.capabilities()[0]);
+            self.0.lock().unwrap().confirmed = true;
+        }
+
+        fn on_wire_to_surface2(&mut self, pdu: &WireToSurface2Pdu) {
+            self.0.lock().unwrap().payloads.push(pdu.bitmap_data.len());
+        }
+
+        fn on_bitmap_updated(&mut self, update: &BitmapUpdate) {
+            let mut received = self.0.lock().unwrap();
+            let r = &update.destination_rectangle;
+            assert_eq!((r.right - r.left, r.bottom - r.top), (TILE, TILE));
+            assert_eq!(update.data.len(), usize::from(TILE).pow(2) * 4);
+            let [b, g, red, a] = BGRA[received.completed];
+            for pixel in update.data.chunks_exact(4) {
+                assert!(
+                    pixel
+                        .iter()
+                        .zip([red, g, b, a])
+                        .all(|(&actual, expected)| actual.abs_diff(expected) <= 2),
+                    "wrong decoded color {pixel:?} at {r:?}"
+                );
+            }
+            received.origins.push((r.left, r.top));
+        }
+
+        fn on_frame_complete(&mut self, _frame_id: u32) {
+            self.0.lock().unwrap().completed += 1;
+        }
+    }
+
+    init_tracing();
+    let gfx = test_gfx().with_progressive(true);
+    let mut server = build_test_server_with_gfx(0, gfx.clone());
+    let (client_io, server_io) = tokio::io::duplex(256 * 1024);
+    tokio::task::LocalSet::new()
+        .run_until(async move {
+            let server_task = tokio::task::spawn_local(async move {
+                let _ = server.run_connection(server_io).await;
+            });
+            let received = Arc::new(Mutex::new(Received::default()));
+            let client = GraphicsPipelineClient::new(Box::new(Client(received.clone())), None);
+            let mut config = client_config(WIDTH, HEIGHT);
+            config.support_dyn_vc_gfx_protocol = true;
+            let (result, mut framed) = connect_client_with_setup(client_io, config, |c| {
+                c.with_static_channel(DrdynvcClient::new().with_dynamic_channel(client))
+            })
+            .await?;
+            let mut channels = result.static_channels;
+            pump_until(
+                &mut framed,
+                &mut channels,
+                result.user_channel_id,
+                Duration::from_secs(10),
+                || received.lock().unwrap().confirmed,
+                "EGFX confirmation with AVC disabled",
+            )
+            .await?;
+            assert!(gfx.pipeline_ready());
+
+            // Include capture row padding to exercise the server's repacking.
+            let stride = usize::from(WIDTH) * 4 + 16;
+            let mut pixels = BGRA[0].repeat(stride / 4 * usize::from(HEIGHT));
+            let mut expected: Vec<_> = (0..WIDTH)
+                .step_by(64)
+                .flat_map(|x| (0..HEIGHT).step_by(64).map(move |y| (x, y)))
+                .collect();
+            for frame in 0..2 {
+                if frame == 1 {
+                    expected = vec![PATCH];
+                    for row in PATCH.1..PATCH.1 + TILE {
+                        let start = usize::from(row) * stride + usize::from(PATCH.0) * 4;
+                        for pixel in
+                            pixels[start..start + usize::from(TILE) * 4].chunks_exact_mut(4)
+                        {
+                            pixel.copy_from_slice(&BGRA[1]);
+                        }
+                    }
+                }
+                assert!(gfx.submit_bgra(&pixels, stride, false, false)?);
+                pump_until(
+                    &mut framed,
+                    &mut channels,
+                    result.user_channel_id,
+                    Duration::from_secs(15),
+                    || received.lock().unwrap().completed > frame,
+                    "Progressive EndFrame",
+                )
+                .await?;
+                let mut state = received.lock().unwrap();
+                state.origins.sort_unstable();
+                assert_eq!(state.origins, expected);
+                state.origins.clear();
+                assert_eq!(state.payloads.len(), frame + 1);
+            }
+            let state = received.lock().unwrap();
+            println!(
+                "Progressive payloads for a solid 1024x768 desktop and a 64x64 repaint: {:?}",
+                state.payloads
+            );
+            assert!(state.payloads[1] < state.payloads[0]);
+            assert!(!server_task.is_finished());
+            server_task.abort();
+            anyhow::Ok(())
+        })
+        .await
+}
