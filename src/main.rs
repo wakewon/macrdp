@@ -1353,6 +1353,37 @@ fn default_cert_dir() -> Result<PathBuf> {
     Ok(PathBuf::from(home).join("Library/Application Support/macrdp"))
 }
 
+/// Prior builds cached a negotiated virtual size across launches. Retire
+/// only their two exact filenames and canonical WIDTHxHEIGHT records.
+/// Never touch display preferences, ICC profiles or other user settings.
+fn retire_display_size_cache(dir: &Path) {
+    fn retire(path: &Path) -> std::io::Result<()> {
+        let meta = fs::symlink_metadata(path)?;
+        if !meta.is_file() || meta.len() > 12 {
+            return Ok(());
+        }
+        let data = fs::read_to_string(path)?;
+        let Some((w, h)) = data.trim_end().split_once('x') else {
+            return Ok(());
+        };
+        let (Ok(w), Ok(h)) = (w.parse::<u16>(), h.parse::<u16>()) else {
+            return Ok(());
+        };
+        if data == format!("{w}x{h}\n") {
+            fs::remove_file(path)?;
+        }
+        Ok(())
+    }
+
+    for name in ["last-session-size", "last-session-size.tmp"] {
+        if let Err(error) = retire(&dir.join(name)) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                warn!(%error, name, "could not remove the old virtual display size cache");
+            }
+        }
+    }
+}
+
 fn load_pem_cert_and_key(
     cert_path: &Path,
     key_path: &Path,
@@ -2656,6 +2687,7 @@ fn spawn_primary_overlay_watcher<T: Send + 'static>(
                     // All overlay guards above need their virtual display
                     // alive to restore the physical panels. Release it last.
                     drop(displays.take());
+                    tracker.released.notify_waiters();
                 }
                 _ => {}
             }
@@ -3663,6 +3695,9 @@ async fn async_main() -> Result<()> {
         let height = args
             .height
             .ok_or_else(|| anyhow!("--virtual-display requires --height"))?;
+        if let Ok(dir) = default_cert_dir() {
+            retire_display_size_cache(&dir);
+        }
         virtual_display::set_panel_size_px(u32::from(width), u32::from(height));
         Some((width, height))
     } else {
@@ -4049,10 +4084,6 @@ async fn async_main() -> Result<()> {
         fps,
         display_id: None,
         screen_size_pts,
-        // Virtual-display sessions drive the cursor into the virtual display's
-        // off-panel coordinate region; warp it back to the primary on
-        // disconnect so the local Mac mouse isn't stranded.
-        warp_cursor_home: args.virtual_display,
         cursor_scale: args.cursor_scale,
         session_tracker: args.virtual_display.then(|| session_tracker.clone()),
         headless,
@@ -4768,6 +4799,28 @@ mod config_tests {
         assert!(args.keychain);
         // EXTRA_FLAGS is parsed as real CLI tokens.
         assert_eq!(args.fps, Some(30));
+    }
+
+    #[test]
+    fn retire_only_recognized_virtual_size_files() {
+        let dir =
+            std::env::temp_dir().join(format!("macrdp-retire-display-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let cache = dir.join("last-session-size");
+        let tmp = dir.join("last-session-size.tmp");
+        let other = dir.join("config.env");
+        for path in [&cache, &tmp, &other] {
+            fs::write(path, "2048x1536\n").unwrap();
+        }
+        retire_display_size_cache(&dir);
+        assert!(!cache.exists() && !tmp.exists() && other.exists());
+        fs::write(&cache, "keep\n").unwrap();
+        std::os::unix::fs::symlink(&other, &tmp).unwrap();
+        retire_display_size_cache(&dir);
+        assert!(tmp.is_symlink());
+        assert_eq!(fs::read_to_string(&cache).unwrap(), "keep\n");
+        assert_eq!(fs::read_to_string(&other).unwrap(), "2048x1536\n");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

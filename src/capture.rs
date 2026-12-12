@@ -384,6 +384,9 @@ pub struct SessionTracker {
     /// edge-triggered; we wake one waiter per state transition, which
     /// is what the watchdog needs.
     pub notify: Arc<Notify>,
+    /// A new connection must wait for the preceding teardown, even if
+    /// the two notifications would coalesce in the watcher's queue.
+    pub released: Arc<Notify>,
     /// One session is served at a time. A timer can only expire its own hold.
     hold: Arc<std::sync::Mutex<Option<Arc<()>>>>,
     /// Serialize setup, re-layout and teardown. The server's long-lived
@@ -397,6 +400,29 @@ pub struct SessionTracker {
 const REACTIVATION_HOLD_MAX: Duration = Duration::from_secs(15);
 
 impl SessionTracker {
+    async fn display_for_setup(
+        &self,
+    ) -> tokio::sync::MutexGuard<'_, Option<crate::virtual_display::AttachedDisplays>> {
+        loop {
+            let slot = self.displays.lock().await;
+            // Only a Resize hands the existing desktop to another stream.
+            // A fresh accepted client must never inherit the old session.
+            if slot.is_none()
+                || self
+                    .hold
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .is_some()
+            {
+                return slot;
+            }
+            let released = self.released.notified();
+            drop(slot);
+            self.notify.notify_one();
+            released.await;
+        }
+    }
+
     /// Keeps the session counted across a reactivation macrdp triggered: the
     /// old display stream ends before the new one starts, and a multi-monitor
     /// re-layout takes 2-4 s in between (re-moding and arranging displays).
@@ -446,6 +472,10 @@ impl SessionTracker {
     }
     fn leave(&self) {
         let prev = self.count.fetch_sub(1, Ordering::SeqCst);
+        if prev == 1 {
+            // No input to an old desktop while its overlay is being restored.
+            self.target.clear();
+        }
         tracing::info!(prev, now = prev.saturating_sub(1), "SessionTracker::leave");
         self.notify.notify_one();
     }
@@ -454,6 +484,15 @@ impl SessionTracker {
 /// A real disconnect in the middle of a resize can release its hold
 /// immediately. A reactivation does not call this hook.
 impl ironrdp_server::ConnectionHandler for SessionTracker {
+    fn on_connection_info(&mut self, _info: &ironrdp_server::ConnectionInfo) {
+        self.target.clear();
+        // A prior transport without a peer address might have left a
+        // reactivation hold. IronRDP calls this only on a fresh connection.
+        if self.take_hold(None) {
+            self.leave();
+        }
+    }
+
     fn on_disconnected(
         &mut self,
         _peer: std::net::SocketAddr,
@@ -577,10 +616,6 @@ pub struct CaptureDisplay {
     /// Caller queries it from `CGDisplay::main()` for the primary path, or
     /// from `VirtualDisplay::size_pts()`.
     pub screen_size_pts: (f64, f64),
-    /// True when serving a `--virtual-display`. On disconnect the capture
-    /// session warps the cursor back onto the primary physical display, so it
-    /// isn't left stranded in the (off-panel) virtual-display coordinate region.
-    pub warp_cursor_home: bool,
     /// User-facing cursor size multiplier (`--cursor-scale`, default 1.0).
     /// Multiplies the automatic backing→session pointer downscale; lets the
     /// user enlarge the pointer for comfort without affecting hotspot accuracy.
@@ -1391,13 +1426,8 @@ impl CaptureDisplay {
     /// returning the (possibly corrected) size to serve.
     /// [`RdpServerDisplay::updates`] runs at connect AND after every
     /// deactivation-reactivation — including the one a live client-driven
-    /// resize just triggered (which is the only thing that changes
-    /// `desktop_size` on the vd path, since auto-adopt is off there) — so
-    /// re-moding here means the fresh capture stream opens against a display
-    /// that is already the right size (a 1:1 native capture, no SCK scaling,
-    /// no letterbox). On failure the session must still come up, so fall
-    /// back to serving the display's actual current size. No-op without a
-    /// virtual display (mirror-primary).
+    /// resize just triggered. On a failed re-mode the session retains
+    /// the negotiated size and SCK scales from the current display mode.
     fn sync_virtual_display(&mut self) -> (u16, u16) {
         let layout = self
             .session_layout
@@ -1779,7 +1809,7 @@ impl CaptureDisplay {
 
         // IronRDP calls updates() after validation and size negotiation, and
         // again on a resize. Create once at the negotiated primary size.
-        let mut slot = tracker.displays.lock().await;
+        let mut slot = tracker.display_for_setup().await;
         if slot.is_none() {
             let primary = self
                 .session_layout
@@ -1815,7 +1845,18 @@ impl CaptureDisplay {
             .unwrap_or_else(|e| e.into_inner())
             .size_pts();
         let (width, height) = setup.sync_virtual_display();
+        #[cfg(target_os = "macos")]
+        if !self.headless && self.promotion.is_none() && !self.main_display_while_connected {
+            displays.preserve_extended();
+        }
         self.screen_size_pts = setup.screen_size_pts;
+        #[cfg(target_os = "macos")]
+        if self.promotion.is_some() {
+            let mut vd = displays.primary.lock().unwrap_or_else(|e| e.into_inner());
+            if let Err(error) = vd.reanchor_as_main() {
+                tracing::warn!(%error, "re-anchoring --make-primary after a virtual resize failed");
+            }
+        }
         let updates = setup.build_updates(width, height).await?;
         displays.ready();
         Ok(updates)
@@ -1847,7 +1888,6 @@ impl CaptureDisplay {
                 self.fps,
                 self.display_id,
                 self.cursor_scale * self.pointer_scale(width),
-                self.warp_cursor_home,
                 self.gfx.clone(),
                 self.keyframe_on_change,
                 self.click_signal.clone(),
@@ -1973,11 +2013,6 @@ pub(crate) mod macos {
     /// trips easily; backpressure flaps under heavy local CPU/IO last
     /// tens of ms and are filtered out. 1 second is comfortably between.
     pub(crate) const SUPPRESS_DEBOUNCE: Duration = Duration::from_secs(1);
-    /// How long after a capture starts a pre-EGFX frame is kept for
-    /// re-sending over H.264. The pipeline is normally ready ~100-250 ms
-    /// after the first frame; this only bounds the copy for a client that
-    /// never opens the graphics channel.
-    const EGFX_PENDING_FRAME_WINDOW: Duration = Duration::from_secs(5);
 
     /// Samples kept for a consumer that falls behind; the oldest is dropped.
     const SAMPLE_BUFFER: usize = 4;
@@ -2048,17 +2083,25 @@ pub(crate) mod macos {
                     return;
                 }
                 if !sample.has_image() {
-                    self.lost = LostDamage::Full;
-                    return;
-                }
-                if !self.samples.is_empty() {
+                    // Keep one missing-image marker *after* the last good
+                    // sample. The consumer then knows to compare the next
+                    // image even if it already consumed the good one.
+                    if self.samples.back().is_some_and(|s| !s.has_image()) {
+                        return;
+                    }
+                } else if !self.samples.is_empty() {
                     self.lost = LostDamage::Full;
                     self.samples.clear();
                 }
             }
             if self.samples.len() >= SAMPLE_BUFFER {
+                // Even before choosing a codec, idle notifications must not
+                // evict the last image while a desktop has stopped changing.
+                if !sample.changed() {
+                    return;
+                }
                 if let Some(dropped) = self.samples.pop_front() {
-                    // Once the next frame goes out whole, rects add nothing.
+                    // Once the next frame is checked in full, rects add nothing.
                     if dropped.changed() && !self.lost.is_full() {
                         self.lost.add(dropped.damage());
                     }
@@ -2265,6 +2308,47 @@ pub(crate) mod macos {
             q.push(fake(22.0));
             q.push(fake(23.0));
             assert_eq!(q.pop().unwrap().0.damage(), Some(vec![r(22.0)]));
+        }
+
+        #[test]
+        fn missing_images_keep_the_last_picture_and_force_a_later_comparison() {
+            struct Frame(bool);
+            impl SampleDamage for Frame {
+                fn changed(&self) -> bool {
+                    true
+                }
+                fn has_image(&self) -> bool {
+                    self.0
+                }
+                fn damage(&self) -> Option<Vec<CGRect>> {
+                    None
+                }
+            }
+            let mut q = SampleQueue::<Frame>::default();
+            q.set_latest_only(true);
+            q.push(Frame(true));
+            for _ in 0..10 {
+                q.push(Frame(false));
+            }
+            assert!(q.pop().unwrap().0.has_image());
+            assert!(!q.pop().unwrap().0.has_image());
+            assert!(q.pop().is_none());
+
+            q.push(Frame(false));
+            q.push(Frame(true));
+            let (paint, lost) = q.pop().unwrap();
+            assert!(paint.has_image());
+            assert_eq!(lost, LostDamage::Full);
+        }
+
+        #[test]
+        fn idle_samples_cannot_evict_the_last_picture_during_negotiation() {
+            let mut q = SampleQueue::<Fake>::default();
+            q.push(fake(3.0));
+            for _ in 0..20 {
+                q.push(Fake(None));
+            }
+            assert_eq!(q.pop().unwrap().0.damage(), Some(vec![r(3.0)]));
         }
 
         #[test]
@@ -2487,7 +2571,7 @@ pub(crate) mod macos {
         /// watch) still animate — just at ~15 fps (the identity-gate variant
         /// froze them entirely; see the cursor-animation feedback note).
         last_cursor_poll: Option<Instant>,
-        /// EGFX/H.264 frame sink; `None` with `--no-h264`.
+        /// EGFX frame sink; `None` with `--no-h264`.
         gfx: Option<crate::h264::Gfx>,
         /// On-demand-keyframe tuning (`--keyframe-on-change`). When disabled, no
         /// dirty-area work is done for keyframe decisions.
@@ -2528,14 +2612,10 @@ pub(crate) mod macos {
         /// Color limit for the lossless text refinement (see
         /// `crate::refine::color_share`): looser when SCK scales the picture.
         refine_color_share: usize,
-        /// A frame captured while the EGFX pipeline was still being negotiated
-        /// is waiting in `last_frame` to be re-sent over H.264 once it comes up
-        /// (see `promote_frame_to_egfx`).
+        /// EGFX may still take over the current legacy picture. Its reference
+        /// already lives in `legacy.previous`, even on a static screen.
         egfx_pending_frame: bool,
-        /// When this capture started; bounds how long a frame is held for
-        /// `egfx_pending_frame` (a client that never opens the graphics
-        /// channel would otherwise have every legacy frame retained), and the
-        /// legacy hold of `Gfx::hold_legacy` is measured from it.
+        /// Start of the legacy hold while EGFX negotiates.
         started_at: Instant,
         /// Capturing NV12 for the encoder (`--capture-nv12`). Frames that still
         /// ship as legacy bitmaps (before EGFX is ready, or a client without
@@ -2561,7 +2641,7 @@ pub(crate) mod macos {
         /// (cargo build) and the audio mute thrashes — both audible as
         /// stutter even though no real minimize happened.
         suppressed_since: Option<Instant>,
-        /// True once the EGFX/H.264 encoder has accepted at least one
+        /// True once the EGFX encoder has accepted at least one
         /// frame for this session (i.e., `gfx.submit_bgra` returned
         /// `Ok(true)`). The suppress gate is a no-op until this is set —
         /// mstsc's normal connect handshake includes a
@@ -2581,16 +2661,8 @@ pub(crate) mod macos {
         /// ends without EGFX.
         held_frame: bool,
         /// Changes from samples whose areas weren't sent yet (dropped by the
-        /// sample buffer or skipped here); added to the next legacy frame.
+        /// sample buffer or skipped here), checked on the next legacy frame.
         lost_damage: LostDamage,
-        /// When capturing a virtual display, the RDP session drives the cursor
-        /// into that display's slot of the global coordinate space (to the
-        /// right of / beyond the physical panels). On disconnect the cursor is
-        /// stranded there — off every physical screen — until the virtual
-        /// display is removed. When set, `Drop` warps the cursor back onto the
-        /// primary physical display so the local Mac stays usable. Only set on
-        /// the `--virtual-display` path.
-        warp_cursor_home: bool,
         /// Client-driven live-resize request (window drag), debounced — see
         /// `super::CaptureDisplay::pending_resize`. Polled once per loop
         /// iteration; once settled, changes `desktop_size` and returns a
@@ -2658,7 +2730,7 @@ pub(crate) mod macos {
     }
 
     impl ScreenCaptureUpdates {
-        /// Once H.264 is up, re-send the frame captured before it was, and
+        /// Once EGFX is up, re-send the frame captured before it was, and
         /// drop the legacy bitmap strips still queued for that frame.
         ///
         /// The first frame of a connection is usually captured ~100 ms before
@@ -2668,7 +2740,7 @@ pub(crate) mod macos {
         /// desktop painted strip by strip. The client draws the H.264 surface
         /// over the whole desktop anyway, so the unsent strips are dropped.
         fn promote_frame_to_egfx(&mut self) {
-            if !self.egfx_pending_frame {
+            if !self.egfx_pending_frame || self.legacy.previous.is_none() {
                 return;
             }
             let Some(gfx) = self.gfx.as_ref() else {
@@ -2678,36 +2750,24 @@ pub(crate) mod macos {
             if !gfx.pipeline_ready() {
                 if !gfx.pipeline_pending() {
                     self.egfx_pending_frame = false; // declined, or the client left
-                    self.last_frame = None;
                 }
                 return;
             }
-            // These unsent strips no longer describe the client's state,
-            // even if promotion has to be retried after an encode error.
+            // The bitmap baseline doubles as the retained picture for late
+            // EGFX negotiation. Transfer it to the hold/flush slot before
+            // dropping queued strips, even if the screen has gone idle.
+            self.egfx_pending_frame = false;
+            self.last_frame = self.legacy.previous.clone();
             self.legacy.reset(&self.stream);
             let queued = self.pending.len();
             self.pending
                 .retain(|update| !matches!(update, DisplayUpdate::Bitmap(_)));
-            let Some(pb) = self.last_frame.as_ref() else {
-                self.egfx_pending_frame = false;
-                return;
-            };
-            match submit_to_gfx(gfx, pb, self.nv12, true, false) {
-                Ok(true) => {
-                    self.egfx_pending_frame = false;
-                    self.first_egfx_frame_sent = true;
-                    self.flush_remaining = self.flush_frames;
-                    tracing::info!(
-                        dropped_bitmap_updates = queued - self.pending.len(),
-                        "EGFX ready — re-sent the pre-EGFX frame over H.264"
-                    );
-                }
-                Ok(false) => {}
-                Err(e) => {
-                    self.egfx_pending_frame = false;
-                    tracing::warn!(error = ?e, "EGFX submit_bgra failed");
-                }
-            }
+            tracing::debug!(
+                dropped_bitmap_updates = queued - self.pending.len(),
+                "EGFX ready — replacing the queued legacy picture"
+            );
+            self.held_frame = true;
+            self.send_held_frame();
         }
     }
 
@@ -2776,15 +2836,8 @@ pub(crate) mod macos {
                         tracing::warn!(error = ?e, "held frame: bitmap conversion failed");
                         return;
                     }
-                    // EGFX may still come up after the hold: keep the frame
-                    // (already in `last_frame`) for `promote_frame_to_egfx`.
-                    if gfx.pipeline_pending()
-                        && self.started_at.elapsed() < EGFX_PENDING_FRAME_WINDOW
-                    {
-                        self.egfx_pending_frame = true;
-                    } else {
-                        self.last_frame = None;
-                    }
+                    self.egfx_pending_frame = gfx.pipeline_pending();
+                    self.last_frame = None; // retained by the bitmap baseline
                     tracing::debug!("legacy hold over — sent the held frame as legacy");
                 }
                 Err(e) => {
@@ -2801,7 +2854,6 @@ pub(crate) mod macos {
             fps: u32,
             target_display_id: Option<u32>,
             cursor_scale_multiplier: f64,
-            warp_cursor_home: bool,
             gfx: Option<crate::h264::Gfx>,
             keyframe_on_change: KeyframeOnChange,
             click_signal: Option<ClickSignal>,
@@ -3029,7 +3081,6 @@ pub(crate) mod macos {
                 first_egfx_frame_sent: false,
                 held_frame: false,
                 lost_damage: LostDamage::Nothing,
-                warp_cursor_home,
                 pending_resize,
                 desktop_size,
                 suppress_next_adopt,
@@ -3081,6 +3132,7 @@ pub(crate) mod macos {
                         self.stream = stream;
                         // The screen changed while the capture was down.
                         self.legacy.reset(&self.stream);
+                        self.egfx_pending_frame = false;
                         self.first_frame_logged = false;
                         tracing::info!(
                             display_id = self.display_id,
@@ -3150,7 +3202,7 @@ pub(crate) mod macos {
         });
     }
 
-    /// Hand one captured frame to the H.264 pipeline: the buffer itself in NV12
+    /// Hand one captured frame to the EGFX pipeline: the buffer itself in NV12
     /// mode, its locked BGRA bytes otherwise. A flush re-submits the last
     /// frame, so no tile changed (lossless text refinement, see
     /// `crate::refine`). Same return contract as
@@ -3313,30 +3365,8 @@ pub(crate) mod macos {
     impl Drop for ScreenCaptureUpdates {
         fn drop(&mut self) {
             let _ = self.stream.stream.stop_capture();
-            // On a virtual-display session the cursor was last posted into the
-            // virtual display's region of the global coordinate space, which is
-            // off every physical panel. The virtual display outlives this
-            // per-connection object (the server keeps running for the next
-            // client), so without intervention the local cursor is stranded and
-            // invisible after disconnect. Warp it back to the center of the
-            // primary physical display so the Mac stays usable. Best-effort.
-            if self.warp_cursor_home {
-                use core_graphics::display::CGDisplay;
-                use core_graphics::geometry::CGPoint;
-                let b = CGDisplay::main().bounds();
-                let center = CGPoint::new(
-                    b.origin.x + b.size.width / 2.0,
-                    b.origin.y + b.size.height / 2.0,
-                );
-                match CGDisplay::warp_mouse_cursor_position(center) {
-                    Ok(()) => tracing::debug!(
-                        x = center.x,
-                        y = center.y,
-                        "warped cursor to primary on disconnect"
-                    ),
-                    Err(e) => tracing::warn!(?e, "failed to warp cursor home on disconnect"),
-                }
-            }
+            // Stream teardown also runs on a live resize. Leave the pointer
+            // alone until the session display itself has been removed.
         }
     }
 
@@ -3576,9 +3606,13 @@ pub(crate) mod macos {
                 };
                 self.lost_damage.absorb(lost);
 
-                // Skip non-renderable frames (Idle, Blank, Suspended, Stopped).
+                // An idle notification can arrive instead of a timeout. On a
+                // static desktop the held frame may be the only picture.
                 if let Some(status) = sample.frame_status() {
                     if !status.has_content() {
+                        if self.held_frame {
+                            self.send_held_frame();
+                        }
                         continue;
                     }
                 }
@@ -3615,7 +3649,7 @@ pub(crate) mod macos {
                     }
                 }
 
-                // EGFX/H.264 path: submit the full frame to the encoder. Once
+                // EGFX path: submit the full frame to the encoder. Once
                 // EGFX has negotiated (`Ok(true)`), it owns the display — skip
                 // the legacy BitmapUpdate emission entirely (cursor still flows
                 // via the poll at the top of the loop). Before negotiation, or
@@ -3763,19 +3797,7 @@ pub(crate) mod macos {
                             continue;
                         }
                         Ok(false) => {
-                            // Not ready yet: this frame goes out as legacy
-                            // bitmaps, but retain it to re-send over H.264
-                            // once the pipeline comes up (a retain, not a
-                            // copy — see `last_frame`).
-                            if gfx.pipeline_pending()
-                                && self.started_at.elapsed() < EGFX_PENDING_FRAME_WINDOW
-                            {
-                                self.last_frame = Some(pixel_buffer.clone());
-                                self.egfx_pending_frame = true;
-                            } else {
-                                self.egfx_pending_frame = false;
-                                self.last_frame = None;
-                            }
+                            self.egfx_pending_frame = gfx.pipeline_pending();
                         }
                         Err(e) => {
                             tracing::warn!(error = ?e, "EGFX submit_bgra failed");
@@ -3793,6 +3815,8 @@ pub(crate) mod macos {
 
                 // This frame goes out as legacy, so a held one is obsolete.
                 self.held_frame = false;
+                self.last_frame = None;
+                self.flush_remaining = 0;
 
                 // Tiny native updates keep the low-cost SCK fast path. For
                 // scaled captures, lost damage, unknown or fragmented damage,
@@ -4151,7 +4175,6 @@ mod tests {
             fps: 60,
             display_id: None,
             screen_size_pts: (f64::from(width), f64::from(height)),
-            warp_cursor_home: false,
             cursor_scale: 1.0,
             session_tracker: None,
             headless: false,
@@ -4207,6 +4230,59 @@ mod tests {
             inner: None,
             disconnect: Arc::default(),
         }
+    }
+
+    #[tokio::test]
+    async fn dropping_a_connection_cancels_its_deferred_setup() {
+        let (go, wait) = tokio::sync::oneshot::channel::<()>();
+        let updates = deferred(tokio::spawn(async move {
+            let _ = wait.await;
+            Ok(Box::new(OneUpdate(true)) as Box<dyn RdpServerDisplayUpdates + Send>)
+        }));
+        drop(updates);
+        let mut go = go;
+        tokio::time::timeout(Duration::from_secs(2), go.closed())
+            .await
+            .expect("setup cancelled");
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[tokio::test]
+    async fn virtual_display_survives_a_resize_but_a_reconnect_waits_for_its_release() {
+        let tracker = SessionTracker::default();
+        let displays = crate::virtual_display::AttachedDisplays::stub();
+        let primary = Arc::downgrade(&displays.primary);
+        assert!(tracker.displays.lock().await.is_none());
+        *tracker.display_for_setup().await = Some(displays);
+        let first = CountedUpdates::new(Box::new(OneUpdate(false)), tracker.clone());
+        tracker.hold_for_reactivation(Duration::from_secs(60));
+        drop(first);
+        assert!(tracker.display_for_setup().await.is_some());
+        let resized = CountedUpdates::new(Box::new(OneUpdate(false)), tracker.clone());
+        drop(resized);
+        // A new client got here before the watcher ran. It must not be
+        // allowed to re-use the old displays just because they still exist.
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), tracker.display_for_setup())
+                .await
+                .is_err()
+        );
+        crate::spawn_primary_overlay_watcher(
+            "plain",
+            tracker.clone(),
+            Arc::default(),
+            |_| Ok(()),
+            false,
+            None,
+            Arc::new(zeroize::Zeroizing::new(String::new())),
+            false,
+            None,
+        );
+        let new = tokio::time::timeout(Duration::from_secs(2), tracker.display_for_setup())
+            .await
+            .expect("disconnect cleanup completed");
+        assert!(new.is_none());
+        assert!(primary.upgrade().is_none());
     }
 
     /// Fast connect: once the setup task finishes, its stream's updates come
@@ -4304,6 +4380,41 @@ mod tests {
 
         assert_eq!((size.width, size.height), (3456, 2168));
         assert_eq!(display.pending_resize.take_settled(Duration::ZERO), None);
+    }
+
+    #[tokio::test]
+    async fn session_display_adopts_the_client_then_follows_rotation_in_place() {
+        use ironrdp_displaycontrol::pdu::DisplayControlMonitorLayout;
+        let mut display = test_display(1920, 1080);
+        display.session_tracker = Some(SessionTracker::default());
+        let initial = DesktopSize {
+            width: 2048,
+            height: 1536,
+        };
+        assert_eq!(display.request_initial_size(initial).await, initial);
+        let rotate = || {
+            DisplayControlMonitorLayout::new_single_primary_monitor(1536, 2048, Some(200), None)
+                .unwrap()
+        };
+        display.request_layout(rotate());
+        assert_eq!(
+            display.pending_resize.take_settled(Duration::ZERO),
+            Some((1536, 2048))
+        );
+        // A resize is a reactivation, not a new connection. The client can
+        // echo the initial dimensions even after requesting portrait mode.
+        display.desktop_size.set(1536, 2048);
+        display.suppress_next_adopt.store(true, Ordering::Relaxed);
+        display.request_initial_size(initial).await;
+        assert_eq!(display.desktop_size.get(), (1536, 2048));
+        display.request_layout(
+            DisplayControlMonitorLayout::new_single_primary_monitor(2048, 1536, Some(200), None)
+                .unwrap(),
+        );
+        assert_eq!(
+            display.pending_resize.take_settled(Duration::ZERO),
+            Some((2048, 1536))
+        );
     }
 
     #[tokio::test]

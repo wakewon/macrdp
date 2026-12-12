@@ -480,7 +480,7 @@ mod macos {
     }
 
     /// Drops `display_id` from the HiDPI registry (it was replaced).
-    fn forget_scale(display_id: u32) {
+    pub(super) fn forget_scale(display_id: u32) {
         let _ = HIDPI_DISPLAY_ID.compare_exchange(
             display_id,
             0,
@@ -975,7 +975,27 @@ mod macos {
                 ui_scale,
                 mode_px: (width, height),
             };
-            vd.record_scale(mode_w);
+            // A known identity can come back at macOS's remembered mode.
+            // Don't report the requested mode as live when the bounds say
+            // otherwise. Keep a valid 1:1 duplicate on a low-density panel.
+            let landed = classify_landing(
+                hidpi,
+                (mode_w, mode_h),
+                (vd.size_pts.0 as u32, vd.size_pts.1 as u32),
+                vd.pixel_width(),
+                true,
+                true,
+            );
+            if matches!(landed, Some(Landed::Exact | Landed::OneToOne)) {
+                vd.record_scale(mode_w);
+            } else {
+                tracing::info!(
+                    display_id = id,
+                    ?landed,
+                    "correcting the display mode restored by macOS"
+                );
+                vd.resize(width, height, ui_scale)?;
+            }
             Ok(vd)
         }
 

@@ -1578,10 +1578,11 @@ mod macos {
         pub fn keyboard(&mut self, event: KeyboardEvent) {
             // With fast connect, input may arrive before capture. Don't
             // post it to the physical desktop during virtual display setup.
-            if self
-                .target_display_id
-                .as_ref()
-                .is_some_and(|t| t.id().is_none())
+            if !matches!(event, KeyboardEvent::Synchronize(_))
+                && self
+                    .target_display_id
+                    .as_ref()
+                    .is_some_and(|t| !t.is_ready())
             {
                 return;
             }
@@ -1712,6 +1713,8 @@ mod macos {
         /// then finds nothing left. Nothing from the previous connection is
         /// live, so none of it is worth keeping.
         pub fn release_all(&mut self, why: &'static str) {
+            // A fast reconnect can create a new display inside the bounds TTL.
+            self.cached_bounds = None;
             let buttons = [self.left_down, self.right_down, self.middle_down];
             let mods = self.mods.cg_flags().bits();
             let had_mods = self.mods.any_held();
@@ -2445,7 +2448,7 @@ mod macos {
             if self
                 .target_display_id
                 .as_ref()
-                .is_some_and(|t| t.id().is_none())
+                .is_some_and(|t| !t.is_ready())
             {
                 return;
             }

@@ -21,6 +21,15 @@ impl DisplayTarget {
         (id != 0).then(|| super::current_id(id))
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn is_ready(&self) -> bool {
+        self.0.load(Ordering::Acquire) != 0
+    }
+
+    pub fn clear(&self) {
+        self.publish(0);
+    }
+
     fn publish(&self, id: u32) {
         self.0.store(id, Ordering::Release);
         #[cfg(target_os = "macos")]
@@ -38,7 +47,7 @@ pub struct AttachedDisplays {
     target: DisplayTarget,
     promotion: Option<Arc<Mutex<Option<PrimaryOverride>>>>,
     // Drop after the handles, so WindowServer sees the physical screens alone.
-    _layout: crate::main_display::OriginalLayout,
+    layout: crate::main_display::OriginalLayout,
 }
 
 impl AttachedDisplays {
@@ -97,8 +106,32 @@ impl AttachedDisplays {
             active_monitors,
             target,
             promotion,
-            _layout: layout,
+            layout,
         })
+    }
+
+    /// Use the Linux unit struct to exercise the real session watcher
+    /// without ever creating a display or touching WindowServer.
+    #[cfg(all(test, not(target_os = "macos")))]
+    pub fn stub() -> Self {
+        Self {
+            primary: Arc::new(Mutex::new(VirtualDisplay)),
+            extras: None,
+            physical_main: 0,
+            active_monitors: Arc::default(),
+            target: DisplayTarget::default(),
+            promotion: None,
+            layout: crate::main_display::OriginalLayout::default(),
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn preserve_extended(&self) {
+        let mut ids = vec![self.id()];
+        if let Some(extras) = &self.extras {
+            ids.extend(extras.lock().unwrap_or_else(|e| e.into_inner()).ids());
+        }
+        self.layout.preserve_extended(&ids);
     }
 
     pub fn ready(&self) {
@@ -117,7 +150,7 @@ impl AttachedDisplays {
 
 impl Drop for AttachedDisplays {
     fn drop(&mut self) {
-        self.target.publish(0);
+        self.target.clear();
         *self
             .active_monitors
             .lock()
@@ -132,6 +165,14 @@ impl Drop for AttachedDisplays {
                 .release_all();
         }
         tracing::info!(display_id = self.id(), "releasing session virtual display");
+        #[cfg(target_os = "macos")]
+        super::macos::forget_scale(
+            self.primary
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .display_id(),
+        );
+        #[cfg(target_os = "macos")]
         super::ID_REMAP
             .lock()
             .unwrap_or_else(|e| e.into_inner())
