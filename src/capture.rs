@@ -428,7 +428,34 @@ pub struct SessionTracker {
 /// (the client left during the reactivation).
 const REACTIVATION_HOLD_MAX: Duration = Duration::from_secs(15);
 
+// The timeout covers a client that never responds to a Resize. Once
+// updates() is called, the setup future owns the hold, even while queued
+// behind a lock transition. Cancellation releases only this exact hold.
+struct ReactivationSetup {
+    tracker: SessionTracker,
+    token: Arc<()>,
+}
+
+impl Drop for ReactivationSetup {
+    fn drop(&mut self) {
+        if self.tracker.take_hold(Some(&self.token)) {
+            self.tracker.leave();
+        }
+    }
+}
+
 impl SessionTracker {
+    fn claim_reactivation(&self) -> Option<ReactivationSetup> {
+        let mut hold = self.hold.lock().unwrap_or_else(|e| e.into_inner());
+        let slot = hold.as_mut()?;
+        let token = Arc::new(());
+        *slot = token.clone();
+        Some(ReactivationSetup {
+            tracker: self.clone(),
+            token,
+        })
+    }
+
     pub fn is_aborted(&self) -> bool {
         self.aborted.load(Ordering::SeqCst)
     }
@@ -1283,7 +1310,12 @@ impl RdpServerDisplay for CaptureDisplay {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner()) = layout;
         }
+        let reactivation = self
+            .session_tracker
+            .as_ref()
+            .and_then(SessionTracker::claim_reactivation);
         let Some(deferred) = self.deferred_setup.clone() else {
+            let _reactivation = reactivation;
             return self
                 .setup_updates()
                 .await
@@ -1301,6 +1333,7 @@ impl RdpServerDisplay for CaptureDisplay {
         let mut this = self.clone();
         let disconnect = Arc::clone(&deferred.disconnect);
         let task = tokio::spawn(async move {
+            let _reactivation = reactivation;
             let _turn = Arc::clone(&deferred.turn).lock_owned().await;
             let audio_before = crate::AUDIO_STREAM_BUILDS.load(Ordering::Relaxed);
             let result = this.setup_updates().await;
@@ -4242,6 +4275,24 @@ mod tests {
         tracker.enter();
         assert_eq!(tracker.count.load(Ordering::SeqCst), 1);
         tracker.leave();
+    }
+
+    #[test]
+    fn reactivation_timeout_cannot_retire_a_setup_already_in_progress() {
+        let tracker = SessionTracker::default();
+        tracker.hold_for_reactivation(Duration::from_secs(60));
+        let timer = tracker.hold.lock().unwrap().clone().unwrap();
+        let setup = tracker.claim_reactivation().unwrap();
+        assert!(!tracker.take_hold(Some(&timer)));
+        assert_eq!(tracker.count.load(Ordering::SeqCst), 1);
+        tracker.enter();
+        drop(setup);
+        assert_eq!(tracker.count.load(Ordering::SeqCst), 1);
+        tracker.leave();
+        tracker.hold_for_reactivation(Duration::from_secs(60));
+        let cancelled = tracker.claim_reactivation().unwrap();
+        drop(cancelled);
+        assert_eq!(tracker.count.load(Ordering::SeqCst), 0);
     }
 
     #[test]

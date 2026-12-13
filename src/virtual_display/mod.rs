@@ -1510,6 +1510,7 @@ mod macos {
             cmd.args([
                 "--ignored",
                 "--exact",
+                "--nocapture",
                 "virtual_display::macos::detach_child_entry",
             ])
             .env(
@@ -1524,6 +1525,7 @@ mod macos {
                 .stdin(Stdio::from(OwnedFd::from(peer)))
                 .stdout(Stdio::null())
                 .spawn()?;
+            drop(cmd);
             let mut batch = Self { child, socket };
             let mut ack = [0u8];
             batch
@@ -1571,6 +1573,24 @@ mod macos {
         let ids = args
             .map(|arg| arg.parse::<u32>())
             .collect::<Result<Vec<_>, _>>()?;
+        // Inject a persistent failure from a DIFFERENT CGS connection.
+        // A process that commits a configuration can cache that topology.
+        #[cfg(test)]
+        if vd_id == u32::MAX {
+            let [id] = ids.as_slice() else {
+                return Err(anyhow!("invalid test args"));
+            };
+            if online_display(*id).identity.vendor != super::VENDOR_ID {
+                return Err(anyhow!("expected a test display"));
+            }
+            let main = CGDisplay::main();
+            let config = main.begin_configuration().unwrap();
+            private_api::DisplayEnabler::load()?.set(config, *id, false)?;
+            main.complete_configuration(&config, CGConfigureOption::ConfigureForSession)
+                .unwrap();
+            channel.write_all(&[1])?;
+            return Ok(());
+        }
         // A zero virtual id denotes a standalone repair after ALL app-only
         // owners have exited. Only enable the exact panel we disabled.
         if vd_id == 0 {
@@ -1743,15 +1763,13 @@ mod macos {
         // Reproduce a panel missing from BOTH the active and online lists.
         // No other panel is touched, even when the runner has real outputs.
         let saved = Panel::read(id);
-        let vd = CGDisplay::new(remote.display_id());
-        let config = vd.begin_configuration().unwrap();
-        private_api::DisplayEnabler::load()
-            .unwrap()
-            .set(config, id, false)
-            .unwrap();
-        vd.complete_configuration(&config, CGConfigureOption::ConfigureForSession)
-            .unwrap();
+        drop(Batch::start(u32::MAX, &[id]).unwrap());
         wait(false);
+        println!(
+            "forced missing panel {saved:?}, now {:?}, active {:?}",
+            Panel::read(id),
+            CGDisplay::active_displays()
+        );
         let guard = DetachedPrimary {
             virtual_id: remote.display_id(),
             batches: vec![],
@@ -1759,6 +1777,11 @@ mod macos {
             expected: vec![saved],
         };
         drop(guard);
+        println!(
+            "panel after repair {:?}, active {:?}",
+            Panel::read(id),
+            CGDisplay::active_displays()
+        );
         wait(true);
         drop(panel);
         drop(remote);
@@ -1906,6 +1929,8 @@ mod macos {
                                         "repairing missing detached panel"
                                     );
                                     if let Err(error) = panel.repair() {
+                                        #[cfg(test)]
+                                        eprintln!("panel repair failed: {error:#}");
                                         tracing::warn!(%error,id=panel.id,"panel repair failed");
                                     }
                                 }
