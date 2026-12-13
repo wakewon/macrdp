@@ -3105,6 +3105,13 @@ pub(crate) mod macos {
                 }
                 Err(e) => {
                     self.held_frame = false;
+                    if gfx.progressive_active() {
+                        // A pre-resize buffer can be too small for the new
+                        // surface. Stop polling it, but leave need_keyframe
+                        // set so the next capture repaints the whole desktop.
+                        self.last_frame = None;
+                        self.flush_remaining = 0;
+                    }
                     tracing::warn!(error = ?e, "EGFX held-frame submit failed");
                 }
             }
