@@ -1968,7 +1968,7 @@ impl CaptureDisplay {
         // Reconnecting clients must not repeatedly request permission via SCK
         // (or disturb the local layout for a session we cannot capture).
         #[cfg(target_os = "macos")]
-        let mut trial = crate::permissions::Trial::begin()
+        let trial = crate::permissions::Trial::begin()
             .map_err(|_| anyhow::anyhow!(ScreenRecordingDenied))?;
         let session_tracker = self.session_tracker.clone();
         let mut gate = match &session_tracker {
@@ -2002,7 +2002,14 @@ impl CaptureDisplay {
         .ok();
         let Some(tracker) = self.session_tracker.clone() else {
             let (width, height) = self.desktop_size.get();
-            return self.build_updates(width, height).await;
+            return self
+                .build_updates(
+                    width,
+                    height,
+                    #[cfg(target_os = "macos")]
+                    trial,
+                )
+                .await;
         };
 
         // IronRDP calls updates() after validation and size negotiation, and
@@ -2095,7 +2102,14 @@ impl CaptureDisplay {
                 "session protection failed"
             );
         }
-        let updates = setup.build_updates(width, height).await?;
+        let updates = setup
+            .build_updates(
+                width,
+                height,
+                #[cfg(target_os = "macos")]
+                trial,
+            )
+            .await?;
         if let Some(privacy) = &tracker.privacy {
             // Capture startup may span a dock wake. Check again before
             // publishing the input target or handing frames to IronRDP.
@@ -2121,6 +2135,7 @@ impl CaptureDisplay {
         &mut self,
         width: u16,
         height: u16,
+        #[cfg(target_os = "macos")] mut trial: Option<crate::permissions::Trial>,
     ) -> Result<Box<dyn RdpServerDisplayUpdates + Send>> {
         // --multi-monitor with an adopted layout: one stream per monitor,
         // composited (src/capture_multi.rs).
