@@ -244,6 +244,7 @@ mod tests {
             displays.ready();
             let id = displays.id();
             assert_eq!(target.id(), Some(id));
+            assert_eq!(displays.primary.lock().unwrap().refresh_id(), Some(id));
             assert!(screens().iter().any(|s| s.0 == id));
             assert_eq!(
                 displays.primary.lock().unwrap().serial(),

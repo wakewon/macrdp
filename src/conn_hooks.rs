@@ -1,5 +1,5 @@
 //! The server takes one [`ConnectionHandler`]; macrdp has several independent ones
-//! (the auth guard, `--lock-on-disconnect`'s activity record, the keyboard-layout
+//! (the auth guard, the virtual session tracker, the keyboard-layout
 //! and desktop-scale publishers, and with `--stats-endpoint` the session-stats reset). [`ConnectionHooks`]
 //! runs them as one.
 //!

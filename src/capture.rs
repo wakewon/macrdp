@@ -1946,6 +1946,17 @@ impl CaptureDisplay {
                 tracing::warn!(%error, "re-anchoring --make-primary after a virtual resize failed");
             }
         }
+        #[cfg(target_os = "macos")]
+        {
+            let mut vd = displays.primary.lock().unwrap_or_else(|e| e.into_inner());
+            let id = vd
+                .refresh_id()
+                .ok_or_else(|| anyhow::anyhow!("virtual display unavailable before capture"))?;
+            anyhow::ensure!(
+                setup.display_id == Some(id),
+                "virtual display changed during setup"
+            );
+        }
         if let Some(privacy) = &tracker.privacy {
             if fresh {
                 privacy.engage(displays.id()).await?;
@@ -1999,6 +2010,7 @@ impl CaptureDisplay {
                 height,
                 self.fps,
                 self.display_id,
+                self.virtual_display.as_ref().map(Arc::downgrade),
                 self.cursor_scale * self.pointer_scale(width),
                 self.gfx.clone(),
                 self.keyframe_on_change,
@@ -2658,13 +2670,15 @@ pub(crate) mod macos {
         }
     }
 
+    // Recovery must never prolong a disconnected desktop's lifetime.
+    type SessionDisplay = std::sync::Weak<std::sync::Mutex<crate::virtual_display::VirtualDisplay>>;
+
     pub struct ScreenCaptureUpdates {
         stream: DisplayStream,
         /// What `stream` captures, kept to reopen it after SCK stops it.
         display_id: u32,
         /// Whether `display_id` is the virtual display, which can come back under a new id.
-        follows_virtual_display: bool,
-        size_px: (u32, u32),
+        session_display: Option<SessionDisplay>,
         stream_config: SCStreamConfiguration,
         pending: std::collections::VecDeque<DisplayUpdate>,
         /// The bitmap baseline is independent of the EGFX flush/refine frame.
@@ -2965,6 +2979,7 @@ pub(crate) mod macos {
             height: u16,
             fps: u32,
             target_display_id: Option<u32>,
+            session_display: Option<SessionDisplay>,
             cursor_scale_multiplier: f64,
             gfx: Option<crate::h264::Gfx>,
             keyframe_on_change: KeyframeOnChange,
@@ -3166,8 +3181,7 @@ pub(crate) mod macos {
             Ok(Self {
                 stream,
                 display_id: display.display_id(),
-                follows_virtual_display: target_display_id.is_some(),
-                size_px: (u32::from(width), u32::from(height)),
+                session_display,
                 stream_config: config,
                 pending: std::collections::VecDeque::new(),
                 legacy: LegacyBitmap::default(),
@@ -3223,17 +3237,17 @@ pub(crate) mod macos {
                     }
                 };
                 let displays = content.displays();
-                let id = if self.follows_virtual_display {
+                let id = if let Some(session) = &self.session_display {
+                    let vd = session.upgrade().context("virtual session ended")?;
+                    let live = vd.lock().unwrap_or_else(|e| e.into_inner()).handle_id();
                     let online: Vec<_> = displays
                         .iter()
                         .map(|d| crate::virtual_display::online_display(d.display_id()))
                         .collect();
                     match crate::virtual_display::pick_display_id(
-                        self.display_id,
-                        0,
+                        live,
                         &online,
                         crate::virtual_display::DisplayIdentity::ours(),
-                        self.size_px,
                     ) {
                         Some(id) => id,
                         None => continue,

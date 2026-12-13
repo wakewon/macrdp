@@ -14,6 +14,8 @@ pub struct Privacy {
     detached: Mutex<Option<DetachedPrimary>>,
     #[cfg(target_os = "macos")]
     input: Mutex<Option<local_input::Filter>>,
+    #[cfg(target_os = "macos")]
+    excluded: Mutex<u32>,
     awake: Mutex<Option<std::process::Child>>,
     pub prevent_sleep: bool,
     changed: Mutex<Option<Instant>>,
@@ -47,6 +49,7 @@ impl Privacy {
                 *self.awake.lock().unwrap() = crate::prevent_sleep("-d");
             }
             crate::shield::show(&[id])?;
+            *self.excluded.lock().unwrap() = id;
         }
         if self.detach {
             let guard = crate::install_overlay("detach", DetachedPrimary::install, id).await?;
@@ -94,6 +97,15 @@ impl Privacy {
                     .is_some_and(local_input::Filter::active),
                 "local input filter stopped"
             );
+            // A wake can change the virtual display number. Leaving the
+            // old exclusion in place could black out the new desktop and
+            // expose a physical panel that inherited the previous number.
+            let mut excluded = self.excluded.lock().unwrap();
+            let live = vd::current_id(*excluded);
+            if live != *excluded {
+                crate::shield::show(&[live])?;
+                *excluded = live;
+            }
             if let Some(guard) = self.detached.lock().unwrap().as_mut() {
                 if guard.reconcile()? {
                     *self.changed.lock().unwrap() = Some(Instant::now());
