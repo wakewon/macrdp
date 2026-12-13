@@ -79,8 +79,10 @@ Use **Open Settings** for Screen Recording and Accessibility. Drag the guide's
 APIs and exits before initializing the listener, Keychain or capture.
 A grant seen only by a new process appears as **Allowed, restart required**.
 While the controller runs it rechecks grants, even if reminders are disabled.
-It restarts the running agent when both grants are confirmed, waiting for
-active connections to end first. A stopped agent stays stopped. **Ask Again** requests
+If a restart is needed after both grants are confirmed, the controller sends a separate
+PID-bound apply request. The server rechecks access and waits for an idle desktop,
+including the reconnect grace, pending lock and physical screen restoration.
+A suspected text-only capture denial can instead be retried once on the next connection. A stopped agent stays stopped. **Ask Again** requests
 one missing permission and opens the corresponding System Settings pane
 even after macOS stops showing its consent dialog. **Restart Server…**
 disconnects active clients. An ad-hoc rebuild may need fresh grants.

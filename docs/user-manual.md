@@ -102,9 +102,15 @@ The remote keyboard layout has its own setting. System dialogs follow macOS pref
    permissions without starting a capture or requesting access. **Ask Again** requests
    the missing permission and opens its settings pane even if macOS shows no prompt.
 5. **Allowed, restart required** means a fresh check sees access but the current process
-   may still lack it. Set up both permissions first, then choose **Restart Server…**
-   when you're at the Mac. **Restarting disconnects active clients.** Review the listening
+   may still lack it. Leave the controller running. Once both grants are confirmed, it
+   requests a restart if needed, after remote sessions and display cleanup finish.
+   **Manual restarts disconnect active clients.** Review the listening
    address and network access under **Connection Settings…**.
+
+In mirror mode the server can listen while Screen Recording is missing. If authentication
+succeeds but the client reports insufficient privileges, check Screen Recording for
+**macrdp.app**. After an ambiguous capture error, reconnect once if the guide indicates
+that the next connection will verify access.
 
 The controller accepts reports only from the current server process. **Unchecked** means
 there's no current report. At startup the server automatically requests at most one missing
