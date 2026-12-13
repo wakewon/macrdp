@@ -118,7 +118,10 @@ final class SettingsModel: ObservableObject {
             }
             if draft["CAPTURE_PRIMARY"] == "1" { draft["CAPTURE_PRIMARY"] = "0" }
         }
-        // A stale automatic unlock must not re-arm on a later mode change.
+        // No headless mode => clear the lock/unlock pair. Both only run inside the
+        // headless session watcher, so without a mode the server ignores them
+        // (with a startup warning) and a stale ON would silently re-arm the moment
+        // a mode is picked again. `primaryMode` honors a legacy CAPTURE_PRIMARY=1.
         // The main-display switch is for plain virtual-display mode: the
         // headless modes do it themselves, and the server refuses both.
         if (draft["VIRTUAL_DISPLAY"] ?? "0") != "1" || primaryMode != "none" {
@@ -128,10 +131,6 @@ final class SettingsModel: ObservableObject {
         }
         if primaryMode == "none" {
             if draft["LOCK_ON_DISCONNECT"] == "1" { draft["LOCK_ON_DISCONNECT"] = "0" }
-        } else if primaryMode != "detach" || draft["LOCK_ON_DISCONNECT"] != "0" {
-            draft["LOCK_ON_DISCONNECT"] = "1"
-        }
-        if primaryMode == "none" {
             if draft["AUTO_UNLOCK"] == "1" { draft["AUTO_UNLOCK"] = "0" }
         }
         // Multi-monitor only where the server accepts it: it refuses to start
@@ -148,6 +147,24 @@ final class SettingsModel: ObservableObject {
         } else if (draft["UDP_MIGRATE_EGFX"] ?? "0") == "1" {
             draft["ENABLE_H264"] = "1"
         }
+    }
+
+    // Implied settings are computed, so switching back restores the user's
+    // choice without writing a forced value into the config file.
+    var windowMoveRequired: Bool {
+        bool("VIRTUAL_DISPLAY") && (primaryMode == "detach"
+            || (primaryMode == "none" && bool("MAIN_DISPLAY_WHILE_CONNECTED")))
+    }
+
+    var moveWindows: Bool {
+        bool("VIRTUAL_DISPLAY") && (windowMoveRequired || bool("RESTORE_WINDOWS_ON_DISCONNECT"))
+    }
+
+    var moveWindowsBinding: Binding<Bool> {
+        Binding(get: { self.moveWindows }, set: { value in
+            guard self.bool("VIRTUAL_DISPLAY"), !self.windowMoveRequired else { return }
+            self.setBool("RESTORE_WINDOWS_ON_DISCONNECT", value)
+        })
     }
 
     // MARK: - Multi-monitor
@@ -186,7 +203,7 @@ final class SettingsModel: ObservableObject {
     /// Choosing a mode makes `PRIMARY_MODE` authoritative and retires the legacy
     /// `CAPTURE_PRIMARY` boolean, so the server never sees a conflicting pair.
     func setPrimaryMode(_ mode: String) {
-        if mode == "detach" && primaryMode != mode { draft["LOCK_ON_DISCONNECT"] = "1" }
+        if mode != "none" && primaryMode != mode { draft["LOCK_ON_DISCONNECT"] = "1" }
         draft["PRIMARY_MODE"] = mode
         if mode != "none" { draft["VIRTUAL_DISPLAY"] = "1" }
         if draft["CAPTURE_PRIMARY"] == "1" { draft["CAPTURE_PRIMARY"] = "0" }

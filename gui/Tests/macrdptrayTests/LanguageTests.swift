@@ -2,6 +2,31 @@ import XCTest
 @testable import macrdptray
 
 final class LanguageTests: XCTestCase {
+    func testImpliedGatherKeepsTheOptionalPreference() {
+        let settings = SettingsModel(controller: AppController(), sample: ["VIRTUAL_DISPLAY": "1"])
+        XCTAssertFalse(settings.moveWindows)
+        settings.setPrimaryMode("detach")
+        XCTAssertTrue(settings.windowMoveRequired)
+        XCTAssertTrue(settings.moveWindowsBinding.wrappedValue)
+        settings.moveWindowsBinding.wrappedValue = false
+        XCTAssertTrue(settings.moveWindows)
+        settings.setPrimaryMode("none")
+        XCTAssertFalse(settings.moveWindows)
+        settings.setBool("MAIN_DISPLAY_WHILE_CONNECTED", true)
+        XCTAssertTrue(settings.windowMoveRequired)
+        XCTAssertTrue(settings.moveWindows)
+        settings.setBool("MAIN_DISPLAY_WHILE_CONNECTED", false)
+        XCTAssertFalse(settings.moveWindows)
+        settings.moveWindowsBinding.wrappedValue = true
+        settings.setPrimaryMode("detach")
+        settings.setPrimaryMode("shield")
+        XCTAssertFalse(settings.windowMoveRequired)
+        XCTAssertTrue(settings.moveWindows)
+        settings.setBool("VIRTUAL_DISPLAY", false)
+        XCTAssertFalse(settings.moveWindows)
+        XCTAssertFalse(settings.windowMoveRequired)
+    }
+
     func testDetachSettingsSurviveNormalization() {
         let settings = SettingsModel(controller: AppController(), sample: ["VIRTUAL_DISPLAY": "1", "PRIMARY_MODE": "none"])
         settings.setPrimaryMode("detach")

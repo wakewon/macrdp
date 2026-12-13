@@ -115,7 +115,7 @@ Common flags to try next (full reference: [docs/configuration.md](docs/configura
 ./macrdp --adaptive-bitrate                 # congestion-responsive H.264 rate control (recommended off-LAN)
 ./macrdp --no-h264                          # legacy bitmaps only, not H.264
 ./macrdp --bind 0.0.0.0:3390                # accept LAN connections (keep it OFF public IPs)
-./macrdp --virtual-display --width 2560 --height 1440   # headless second desktop; local screen untouched
+./macrdp --virtual-display --width 2560 --height 1440   # virtual display with a 1440p fallback
 ./macrdp --map-ctrl-to-cmd                  # Windows Ctrl+C/V/X muscle memory drives macOS copy/paste
 ```
 

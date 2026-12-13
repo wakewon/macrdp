@@ -406,6 +406,9 @@ impl SharedDesktopSize {
 #[derive(Clone, Default)]
 pub struct SessionTracker {
     pub privacy: Option<Arc<crate::privacy::Privacy>>,
+    // Only a fully protected desktop may cross a short transport gap.
+    pub resumable: Arc<AtomicBool>,
+    pub takeover: Arc<AtomicBool>,
     abort: Arc<Notify>,
     aborted: Arc<AtomicBool>,
     pub count: Arc<AtomicUsize>,
@@ -468,14 +471,35 @@ impl SessionTracker {
         }
     }
 
+    /// Consume the previous readiness under the display gate. If setup
+    /// is cancelled at any await, the watcher must take the failure path.
+    /// Only a server-driven resize may keep the previous unlock state.
+    fn begin_protected_setup(&self) -> bool {
+        self.resumable.store(false, Ordering::SeqCst);
+        self.notify.notify_one();
+        let handoff = self
+            .hold
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_none();
+        if handoff {
+            self.takeover.store(true, Ordering::SeqCst);
+        }
+        handoff
+    }
+
     async fn display_for_setup(
         &self,
     ) -> tokio::sync::MutexGuard<'_, Option<crate::virtual_display::AttachedDisplays>> {
         loop {
+            let released = self.released.notified();
             let slot = self.displays.lock().await;
-            // Only a Resize hands the existing desktop to another stream.
-            // A fresh accepted client must never inherit the old session.
+            // A protected reconnect keeps its physical guard. Ordinary
+            // desktops never cross connections, only resize reactivations.
             if slot.is_none()
+                || (self.resumable.load(Ordering::SeqCst)
+                    && !self.is_aborted()
+                    && self.count.load(Ordering::SeqCst) == 0)
                 || self
                     .hold
                     .lock()
@@ -484,7 +508,6 @@ impl SessionTracker {
             {
                 return slot;
             }
-            let released = self.released.notified();
             drop(slot);
             self.notify.notify_one();
             released.await;
@@ -543,6 +566,7 @@ impl SessionTracker {
         if prev == 1 {
             // No input to an old desktop while its overlay is being restored.
             self.target.clear();
+            self.released.notify_waiters();
         }
         tracing::info!(prev, now = prev.saturating_sub(1), "SessionTracker::leave");
         self.notify.notify_one();
@@ -553,6 +577,8 @@ impl SessionTracker {
 /// immediately. A reactivation does not call this hook.
 impl ironrdp_server::ConnectionHandler for SessionTracker {
     fn on_connection_info(&mut self, _info: &ironrdp_server::ConnectionInfo) {
+        self.takeover
+            .store(self.resumable.load(Ordering::SeqCst), Ordering::SeqCst);
         self.target.clear();
         // A prior transport without a peer address might have left a
         // reactivation hold. IronRDP calls this only on a fresh connection.
@@ -1255,7 +1281,7 @@ impl RdpServerDisplay for CaptureDisplay {
             && requested.height.abs_diff(cur_h) <= 1
         {
             if !scale_changed {
-                self.pending_resize.clear();
+                let _ = self.pending_resize.clear();
                 return;
             }
             DesktopSize {
@@ -1778,13 +1804,13 @@ impl CaptureDisplay {
                         // however long the relayout takes; a no-op second sweep is
                         // cheap when the first already stuck.
                         std::thread::sleep(std::time::Duration::from_millis(700));
-                        if !session.as_ref().is_some_and(|s| s.strong_count() > 0) {
+                        if session.as_ref().is_none_or(|s| s.strong_count() == 0) {
                             return;
                         }
                         let first = crate::input::gather_windows_onto_display(vd_id);
                         reblank();
                         std::thread::sleep(std::time::Duration::from_millis(1000));
-                        if !session.as_ref().is_some_and(|s| s.strong_count() > 0) {
+                        if session.as_ref().is_none_or(|s| s.strong_count() == 0) {
                             return;
                         }
                         let second = crate::input::gather_windows_onto_display(vd_id);
@@ -1911,6 +1937,10 @@ impl CaptureDisplay {
             Some(t) => Some(t.display_for_setup().await),
             None => None,
         };
+        let handoff = gate.as_ref().is_some_and(|slot| slot.is_some())
+            && session_tracker.as_ref().is_some_and(|tracker| {
+                tracker.privacy.is_some() && tracker.begin_protected_setup()
+            });
         #[cfg(target_os = "macos")]
         if gate.as_ref().is_some_and(|slot| slot.is_none())
             && self
@@ -1941,6 +1971,7 @@ impl CaptureDisplay {
         // again on a resize. Create once at the negotiated primary size.
         let mut slot = gate.take().expect("virtual display gate");
         let fresh = slot.is_none();
+
         if fresh {
             let primary = self
                 .session_layout
@@ -1968,6 +1999,23 @@ impl CaptureDisplay {
             tracker.notify.notify_one();
         }
         let displays = slot.as_ref().expect("session displays attached");
+        if handoff {
+            anyhow::ensure!(
+                !tracker.is_aborted(),
+                "cannot resume an unprotected desktop"
+            );
+            #[cfg(target_os = "macos")]
+            if let Err(error) = tracker
+                .privacy
+                .as_ref()
+                .unwrap()
+                .handoff(displays.id())
+                .await
+            {
+                tracker.abort_private_session();
+                return Err(error);
+            }
+        }
         let mut setup = self.clone();
         setup.virtual_display = Some(displays.primary.clone());
         setup.extra_displays = displays.extras.clone();
@@ -2017,12 +2065,15 @@ impl CaptureDisplay {
                 privacy.settle().await?;
             }
             #[cfg(target_os = "macos")]
-            if fresh && privacy.detach {
+            if (fresh && privacy.detach) || handoff {
                 anyhow::ensure!(
                     crate::virtual_display::screen_is_locked() == Some(true),
                     "console unlocked during setup"
                 );
             }
+        }
+        if tracker.privacy.is_some() {
+            tracker.resumable.store(true, Ordering::SeqCst);
         }
         displays.ready();
         Ok(updates)
@@ -4557,6 +4608,57 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(2), go.closed())
             .await
             .expect("setup cancelled");
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[tokio::test]
+    async fn cancelled_handoff_cannot_resume_or_return_an_unlocked_desktop() {
+        let tracker = SessionTracker {
+            privacy: Some(Arc::new(crate::privacy::Privacy::default())),
+            ..SessionTracker::default()
+        };
+        *tracker.displays.lock().await = Some(crate::virtual_display::AttachedDisplays::stub());
+        tracker.resumable.store(true, Ordering::SeqCst);
+        let gate = tracker.display_for_setup().await;
+        assert!(tracker.begin_protected_setup());
+        assert!(tracker.takeover.load(Ordering::SeqCst));
+        assert!(!tracker.resumable.load(Ordering::SeqCst));
+        drop(gate);
+        // No replacement stream ever entered. Cleanup must still run.
+        crate::spawn_primary_overlay_watcher(tracker.clone(), false, false, None);
+        let next = tokio::time::timeout(Duration::from_secs(1), tracker.display_for_setup())
+            .await
+            .unwrap();
+        assert!(next.is_none());
+    }
+
+    #[test]
+    fn protected_resize_does_not_trigger_a_handoff() {
+        let tracker = SessionTracker::default();
+        tracker.hold_for_reactivation(Duration::from_secs(60));
+        assert!(!tracker.begin_protected_setup());
+        assert!(!tracker.takeover.load(Ordering::SeqCst));
+        tracker.enter();
+        tracker.leave();
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[tokio::test]
+    async fn protected_reconnect_waits_for_last_stream_but_keeps_its_display() {
+        let tracker = SessionTracker::default();
+        *tracker.display_for_setup().await = Some(crate::virtual_display::AttachedDisplays::stub());
+        tracker.resumable.store(true, Ordering::SeqCst);
+        let stream = CountedUpdates::new(Box::new(OneUpdate(false)), tracker.clone());
+        let next = tracker.display_for_setup();
+        tokio::pin!(next);
+        assert!(tokio::time::timeout(Duration::from_millis(10), &mut next)
+            .await
+            .is_err());
+        drop(stream);
+        assert!(tokio::time::timeout(Duration::from_secs(1), next)
+            .await
+            .unwrap()
+            .is_some());
     }
 
     #[cfg(not(target_os = "macos"))]

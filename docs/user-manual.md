@@ -188,7 +188,9 @@ bitrate, frame rate and network delay.
   a window, add `--no-client-resolution` to `EXTRA_FLAGS` in `config.env`.
 - **Move windows to the remote session while connected** gathers open windows onto the remote
   screen when you connect and back onto the Mac's main screen when you leave. For a one-time
-  move to the remote screen, press **Ctrl+Alt+G**.
+  move to the remote screen, press **Ctrl+Alt+G**. Detach and remote main mode automatically
+  enable this switch. Your previous choice returns when you leave those modes. Every virtual
+  display is removed at session end, even when window gathering and locking are off.
 - **Make the remote display the main one while connected**: the Dock and menu bar move to the
   remote display while you're connected, and come back when you leave.
 - **Use all of the client's monitors (experimental)**: with "Use all my monitors" in mstsc, or
@@ -199,13 +201,15 @@ bitrate, frame rate and network delay.
   - *Blank (lockable)*: it's covered with black, and the Mac can still be locked;
   - *Blank (can't lock)*: an older blanking method; while connected, the Mac **can't be locked**.
 
-  To hide the Mac's screen, choose *Blank (lockable)*: it covers the screen as soon as you connect.
-  *Detach* asks macOS to switch the screen off, which takes about 10 seconds when you connect and
-  again when you leave. Your session shows up as quickly either way, but anything that waits for the
-  connection (moving your windows over, unlocking the Mac) comes about 10 seconds later.
-- **Lock while away (experimental)**: lock the Mac when the last client leaves, and optionally
-  unlock it automatically when you reconnect. Needs one of the Detach or Blank modes, and
-  "Require password" set to *Immediately* in macOS's Lock Screen settings.
+  Choosing Detach enables disconnect locking initially. Detach locks the Mac before waking the displays. All three hiding modes need the bundled
+  shield helper and access to filter local input. They share your Mac login.
+- **Lock while away (experimental)** works with Detach and both Blank modes. With locking
+  off, **someone at the Mac may see and use your desktop** after a 2.5 second
+  reconnect window. Turn locking on to keep the displays hidden until macrdp confirms the lock
+  (about 25 seconds by default). Choose *Immediately* for Require password in Lock Screen
+  settings for the screen saver fallback. If the lock cannot be confirmed, screens can stay dark.
+  Automatic unlock is separate and only runs on fresh sessions. Reconnecting to a retained
+  desktop requires manual unlock.
 
 As with an external monitor, macOS may move windows or icons when a screen appears, changes
 size or disappears. macrdp tries to restore the original screen arrangement, but individual windows
@@ -259,7 +263,7 @@ clients a normal one (see [Configuration](configuration.md)).
 ## Common setups
 
 **A Mac you also use in person.** Display: *Headless virtual display* on, *Keep local screen on*,
-*Move windows to the remote session* and *Make the remote display the main one* on. You get your
+*Make the remote display the main one* on (this also moves your windows). You get your
 windows, Dock and menu bar remotely; when you leave, everything comes back to the Mac's screen.
 
 **An unattended Mac (a Mac mini in a cupboard, say).** Use **Set Up Remote Desktop preset** in

@@ -1,5 +1,5 @@
 //! Headless sessions share the console. Keep the physical barriers until
-//! loginwindow confirms the lock, including on failed setup and takeover.
+//! the requested lock is confirmed or a normal, unlocked return is due.
 use crate::virtual_display::{self as vd, CapturedPrimary, DetachedPrimary, ShieldedPrimary};
 use anyhow::{ensure, Result};
 use std::sync::{Arc, Mutex};
@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 pub struct Privacy {
     pub detach: bool,
     pub capture: bool,
-    skip_disconnect_lock: bool,
+    activity: Option<Arc<crate::lock_activity::ConnectionActivity>>,
     pub captured: Arc<Mutex<Option<CapturedPrimary>>>,
     pub shielded: Arc<Mutex<Option<ShieldedPrimary>>>,
     detached: Mutex<Option<DetachedPrimary>>,
@@ -28,7 +28,7 @@ impl Privacy {
     pub fn new(
         detach: bool,
         capture: bool,
-        skip_disconnect_lock: bool,
+        activity: Option<Arc<crate::lock_activity::ConnectionActivity>>,
         captured: Arc<Mutex<Option<CapturedPrimary>>>,
         shielded: Arc<Mutex<Option<ShieldedPrimary>>>,
         prevent_sleep: bool,
@@ -36,7 +36,7 @@ impl Privacy {
         Self {
             detach,
             capture,
-            skip_disconnect_lock,
+            activity,
             captured,
             shielded,
             prevent_sleep,
@@ -67,6 +67,23 @@ impl Privacy {
         } else {
             let guard = crate::install_overlay("shield", ShieldedPrimary::install, id).await?;
             *self.shielded.lock().unwrap() = Some(guard);
+        }
+        Ok(())
+    }
+
+    /// A new transport must not inherit the unlocked session. Keep the
+    /// helper and local input filter up even when capture has to be lowered.
+    #[cfg(target_os = "macos")]
+    pub async fn handoff(&self, id: u32) -> Result<()> {
+        if self.reconcile()? {
+            self.settle().await?;
+        }
+        drop(self.captured.lock().unwrap().take());
+        ensure!(lock(), "could not lock for session handoff");
+        if self.capture {
+            let guard = crate::install_overlay("capture", CapturedPrimary::install, id).await?;
+            *self.captured.lock().unwrap() = Some(guard);
+            *self.changed.lock().unwrap() = Some(Instant::now());
         }
         Ok(())
     }
@@ -119,20 +136,35 @@ impl Privacy {
         Ok(false)
     }
 
-    fn requires_lock(&self, normal_disconnect: bool) -> bool {
-        !(self.detach && self.skip_disconnect_lock && normal_disconnect)
+    /// Retain all barriers until a reconnect has had the original grace
+    /// plus the configured delay. Handshake extensions are bounded by
+    /// ConnectionActivity. Only accepted sessions can resume the display.
+    pub fn hold(&self, elapsed: Duration) -> bool {
+        let delay = self
+            .activity
+            .as_ref()
+            .map(|_| crate::lock_on_disconnect_delay_ms());
+        let wait = reconnect_window(delay);
+        if elapsed < wait {
+            return true;
+        }
+        self.activity.as_ref().is_some_and(|activity| {
+            let since = activity.now_ms().saturating_sub(elapsed.as_millis() as u64);
+            activity.decide(false, since, since.saturating_add(wait.as_millis() as u64))
+                == crate::lock_activity::LockDecision::Hold
+        })
     }
 
     pub fn finish(&self, normal_disconnect: bool, release: impl FnOnce()) {
-        // CGDisplayCapture prevents loginwindow from locking. The helper
-        // already covers the physical panels underneath the capture.
-        drop(self.captured.lock().unwrap().take());
-        let lock = || {
-            if self.requires_lock(normal_disconnect) {
+        let confirm = || {
+            if needs_lock(self.activity.is_some(), normal_disconnect) {
                 wait_for_lock();
             }
         };
-        lock();
+        // CGDisplayCapture prevents loginwindow from locking. The helper
+        // already covers the physical panels underneath the capture.
+        drop(self.captured.lock().unwrap().take());
+        confirm();
         // Preserve the capture-mode dwell. Detach no longer needs it.
         if let Some(t) = self.changed.lock().unwrap().take() {
             std::thread::sleep(Duration::from_secs(3).saturating_sub(t.elapsed()));
@@ -141,7 +173,7 @@ impl Privacy {
             self.detached.lock().unwrap().take(),
             self.shielded.lock().unwrap().take(),
         );
-        release_locked(physical, lock, release);
+        release_after_check(physical, confirm, release);
         // Keep the display assertion through physical recovery. Sleeping
         // between enable and layout restoration caused CGError 1014.
         if let Some(mut child) = self.awake.lock().unwrap().take() {
@@ -171,6 +203,15 @@ pub fn lock() -> bool {
     })
 }
 
+// The opt-out applies only to an orderly return of the console.
+fn needs_lock(configured: bool, normal_disconnect: bool) -> bool {
+    configured || !normal_disconnect
+}
+
+fn reconnect_window(delay: Option<u64>) -> Duration {
+    Duration::from_millis(2500u64.saturating_add(delay.unwrap_or_default()))
+}
+
 fn confirm_lock(mut read: impl FnMut() -> Option<bool>, mut poll: impl FnMut()) -> bool {
     let mut confirmed = false;
     for _ in 0..30 {
@@ -186,7 +227,7 @@ fn confirm_lock(mut read: impl FnMut() -> Option<bool>, mut poll: impl FnMut()) 
 
 // Keep both guards alive through the final lock check. Restoring the
 // layout requires the virtual display, so it must outlive the guards.
-fn release_locked<T>(physical: T, lock: impl FnOnce(), release: impl FnOnce()) {
+fn release_after_check<T>(physical: T, lock: impl FnOnce(), release: impl FnOnce()) {
     lock();
     drop(physical);
     release();
@@ -211,18 +252,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_normal_detach_can_opt_out_of_lock() {
-        let mut policy = Privacy {
-            detach: true,
-            ..Privacy::default()
-        };
-        assert!(policy.requires_lock(true));
-        policy.skip_disconnect_lock = true;
-        assert!(!policy.requires_lock(true));
-        assert!(policy.requires_lock(false));
-        policy.detach = false;
-        assert!(policy.requires_lock(true));
+    fn only_normal_disconnect_can_return_unlocked() {
+        assert!(!needs_lock(false, true));
+        assert!(needs_lock(true, true));
+        assert!(needs_lock(false, false));
+        assert!(needs_lock(true, false));
     }
+
+    #[test]
+    fn configured_delay_is_added_to_grace() {
+        assert_eq!(reconnect_window(None), Duration::from_millis(2500));
+        assert_eq!(reconnect_window(Some(0)), Duration::from_millis(2500));
+        assert_eq!(reconnect_window(Some(5000)), Duration::from_millis(7500));
+        assert_eq!(reconnect_window(Some(22500)), Duration::from_secs(25));
+    }
+
     #[test]
     fn installed_guard_survives_until_lock_and_drops_before_virtual_display() {
         use std::cell::RefCell;
@@ -233,7 +277,7 @@ mod tests {
             }
         }
         let events = RefCell::new(Vec::new());
-        release_locked(
+        release_after_check(
             Some(Guard(&events)),
             || events.borrow_mut().push("locked"),
             || events.borrow_mut().push("virtual"),

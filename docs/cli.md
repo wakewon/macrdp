@@ -168,9 +168,8 @@ MACRDP_MODS_RESYNC_IDLE_MS=10000  # env-only: after this many ms with no input,
                           #         resize — a window survives a display
                           #         reconfiguration, whereas macOS RESETS gamma
                           #         on one (that flash is unfixable with gamma).
-                          #   The preview filters ordinary keyboard and mouse
-                          #   events at a session tap. System shortcuts and
-                          #   secure input can bypass this filter.
+                          #   All three hiding modes need macrdpshield and
+                          #   filter ordinary local keyboard and pointer input.
                           #   STATUS: the Mac locks AND the lock screen is
                           #   visible (live-verified) — by default it keeps the
                           #   PHYSICAL panel main so loginwindow draws the lock
@@ -182,10 +181,9 @@ MACRDP_MODS_RESYNC_IDLE_MS=10000  # env-only: after this many ms with no input,
                           #   KEEP_PHYSICAL_MAIN=0 gives the old vd-as-main
                           #   behaviour (Dock on the vd, but lock screen invisible
                           #   locally). See docs/known-quirks.md.
-                          #   All three headless modes need macrdpshield.
-                          #   Failure to install protection stops setup. If the
-                          #   helper exits during capture, the watcher ends the
-                          #   session. A crash can expose a panel before lock.
+                          #   A missing helper aborts startup. If setup fails
+                          #   the client is disconnected. A helper crash can
+                          #   expose the console before the watcher reacts.
                           #   SINGLE-PANEL hardware (a MacBook with no external
                           #   display): macOS auto-mirrors the vd onto the
                           #   built-in panel, so on connect the mode BREAKS that
@@ -217,39 +215,35 @@ MACRDP_MODS_RESYNC_IDLE_MS=10000  # env-only: after this many ms with no input,
                           #   which already do this. While it's on, a lock started at
                           #   the Mac draws on the virtual display, not the Mac's own
                           #   screen. Config: MAIN_DISPLAY_WHILE_CONNECTED=1.
---restore-windows-on-disconnect  # Make windows follow you between the local
-                          #   built-in screen and the remote virtual display
-                          #   (opt-in; needs --virtual-display: works in plain
-                          #   mode, multi-monitor included, and in the
-                          #   detach/capture/shield modes).
-                          #   Gather windows onto the remote primary at connect
+--restore-windows-on-disconnect  # Gather windows onto the remote primary at connect
                           #   and back onto the Mac's main screen on disconnect.
+                          #   Requires --virtual-display. Works in plain mode,
+                          #   with --multi-monitor and in all headless modes.
                           #   This does not restore individual window positions.
-                          #   Without this flag macOS handles window placement
-                          #   when macrdp releases the virtual display.
+                          #   Detach and remote main mode imply this flag.
+                          #   All session displays are removed at session end.
+                          #   macOS can move windows even without this flag.
                           #   Reuses the Ctrl+Alt+G gather machinery. Config:
                           #   RESTORE_WINDOWS_ON_DISCONNECT. macOS-only.
---detach-primary          # With --virtual-display, lock before wake. Unlock
-                          #   manually or opt into --auto-unlock. Disable
-                          #   arriving physical panels for the session lifetime.
-                          #   Test password input remotely before leaving the Mac.
---lock-on-disconnect      # Default for detach, capture and shield. These modes
-                          #   lock before returning the desktop to local use.
-                          #   Takeover and reconnect wait for teardown. A resize
-                          #   within a session does not trigger a lock. Legacy
-                          #   LOCK_ON_DISCONNECT_DELAY_MS is ignored. The server
-                          #   keeps protection in place if it cannot verify lock.
-                          #   Plain sharing does not lock. See known-quirks.md.
---no-lock-on-disconnect   # Detach only (LOCK_ON_DISCONNECT=0). May expose the
-                          #   desktop locally after a normal disconnect.
+--lock-on-disconnect      # EXPERIMENTAL. Detach and Blank only. Keep screens
+                          #   hidden until lock confirmation. Default on here.
+                          #   Config: LOCK_ON_DISCONNECT=1. Adds the delay in
+                          #   MACRDP_LOCK_ON_DISCONNECT_DELAY_MS / config
+                          #   LOCK_ON_DISCONNECT_DELAY_MS (default 22500) to
+                          #   that grace. Handshake extension capped at 30 s.
+                          #   Lock confirmation failure can keep panels dark.
+                          #   Detach also locks before waking the displays.
+--no-lock-on-disconnect   # Allow remote windows to become visible locally
+                          #   after the 2.5 s protected reconnect grace.
 --auto-unlock             # EXPERIMENTAL, opt-in (default OFF; config AUTO_UNLOCK=1).
-                          #   When an RDP client reconnects while the local screen
+                          #   Skipped on protected handoff or fast reconnect.
+                          #   When a fresh session starts while the local screen
                           #   happens to be locked — for ANY reason, not just a lock
                           #   --lock-on-disconnect caused — try to unlock it by
                           #   typing the same password already validated by PAM at
                           #   startup and proven by this connection's own RDP auth.
-                          #   Only available in capture and shield modes.
-                          #   Off by default: the effect lands on the
+                          #   Needs one of the three headless modes above (same
+                          #   watcher). Off by default: the effect lands on the
                           #   PHYSICAL machine — once it fires, anyone standing at
                           #   that Mac has a live desktop, and it undoes a lock it
                           #   did not set (someone may have locked it deliberately).

@@ -79,21 +79,25 @@ enum SettingsStrings {
             "転送する音声を AAC-LC で圧縮し、帯域使用量を PCM の約 1/11 に抑えます。AAC 非対応の場合は PCM を使用します。約 40〜50 ミリ秒の遅延が加わるため、初期設定はオフです。"),
 
         // Display
+        "Detach and remote main display mode move windows automatically.": Translation(
+            "断开物理屏或将远程屏幕设为主屏时，窗口会自动移到远程桌面。",
+            "中斷實體螢幕或將遠端螢幕設為主螢幕時，視窗會自動移至遠端桌面。",
+            "画面を切り離すか、リモート画面をメインにすると、ウインドウは自動で移動します。"),
         "Virtual display": Translation("虚拟屏", "虛擬顯示器", "仮想ディスプレイ"),
         "Headless virtual display": Translation("启用虚拟屏（无需外接显示器）", "啟用虛擬顯示器（無須連接實體螢幕）", "ヘッドレス仮想ディスプレイを使う"),
-        "Creates a display when a client connects and removes it on disconnect. By default it follows the client's resolution, including live changes. The size below applies when the client gives no size or resizing is disabled.": Translation(
-            "客户端连接时创建虚拟屏，断开时移除。默认跟随客户端分辨率，支持连接时实时调整。仅当客户端未提供尺寸或禁用调整时才使用下方分辨率。",
-            "用戶端連線時建立虛擬顯示器，中斷時移除。預設跟隨用戶端解析度，支援連線時即時調整。僅在用戶端未提供尺寸或停用調整時才使用下方解析度。",
-            "接続時に仮想ディスプレイを作成し、切断時に取り除きます。通常は接続中の変更も含めてクライアントの解像度に合わせます。サイズが指定されない場合や変更を無効にした場合にのみ、下の解像度を使います。"),
+        "The display follows the client's size. Resolution is the fallback when resizing is disabled or the client supplies no size. All virtual displays are removed when the session ends, regardless of window and lock settings.": Translation(
+            "虚拟屏默认跟随客户端分辨率。禁用调整或客户端未提供尺寸时，使用下方分辨率。会话结束后移除所有虚拟屏，不受窗口迁移和锁定设置影响。",
+            "虛擬顯示器預設跟隨用戶端解析度。停用調整或用戶端未提供尺寸時，使用下方解析度。工作階段結束後移除所有虛擬顯示器，不受視窗移動和鎖定設定影響。",
+            "解像度は通常クライアントに合わせ、変更が無効な場合や指定がない場合は下の設定を使います。セッション終了時には移動やロックの設定に関係なく、すべての仮想ディスプレイを削除します。"),
         "Resolution": Translation("分辨率", "解析度", "解像度"),
         "Move windows to the remote session while connected": Translation(
             "连接时将窗口移到远程桌面",
             "連線時將視窗移到遠端桌面",
             "接続時にウインドウをリモート画面に移動"),
-        "Windows move to the virtual display when a client connects and back to the Mac when it disconnects. You can skip Ctrl+Alt+G.": Translation(
-            "连接时自动将 Mac 上的窗口移到虚拟屏，无需按 Ctrl+Alt+G。断开后移回本机屏幕。",
-            "連線時自動將 Mac 上的視窗移到虛擬顯示器，無須按 Ctrl+Alt+G。中斷後移回本機螢幕。",
-            "接続時に Mac のウインドウを仮想ディスプレイへ自動で移動します。Ctrl+Alt+G を押す必要はありません。切断時に Mac の画面へ戻します。"),
+        "Gather windows on connect and return them to the Mac on disconnect. Even when off, macOS may move windows when the display disappears.": Translation(
+            "连接时集中窗口，断开后移回 Mac。即使关闭此项，移除虚拟屏时 macOS 也可能移动窗口。",
+            "連線時集中視窗，中斷後移回 Mac。即使關閉此項，移除虛擬顯示器時 macOS 仍可能移動視窗。",
+            "接続時にウインドウを集め、切断時に Mac に戻します。オフでも画面の削除時に macOS が移動する場合があります。"),
         "Make the remote display the main one while connected": Translation(
             "连接期间将远程屏幕设为主屏",
             "連線期間將遠端螢幕設為主螢幕",
@@ -121,39 +125,41 @@ enum SettingsStrings {
             "断开屏幕，将应用移到远程桌面",
             "中斷螢幕，將 App 移至遠端桌面",
             "切り離してアプリをリモートに移動"),
-        "Blank — keep apps on Mac (lockable)": Translation(
-            "黑屏，应用留在本机（可锁屏）",
-            "黑畫面，App 留在本機（可鎖定）",
-            "黒画面でアプリを Mac に残す（ロック可）"),
-        "Blank — keep apps on Mac (can't lock)": Translation(
-            "黑屏，应用留在本机（不可锁屏）",
-            "黑畫面，App 留在本機（無法鎖定）",
-            "黒画面でアプリを Mac に残す（ロック不可）"),
+        "Blank (lockable)": Translation(
+            "黑屏（可锁屏）",
+            "黑畫面（可鎖定）",
+            "黒画面（ロック可）"),
+        "Blank (can't lock)": Translation(
+            "黑屏（不可锁屏）",
+            "黑畫面（無法鎖定）",
+            "黒画面（ロック不可）"),
         "Detach/Blank auto-enable the virtual display. “Blank (can't lock)” uses capture — while engaged the Mac CANNOT be locked. “Blank (lockable)” shields with a black window and stays lockable.": Translation(
             "断开屏幕或黑屏时会自动启用虚拟屏。“不可锁屏”模式会独占屏幕，期间无法锁定 Mac。“可锁屏”模式用黑色窗口遮挡屏幕，仍可锁定 Mac。",
             "中斷螢幕或顯示黑畫面時會自動啟用虛擬顯示器。「無法鎖定」模式會獨佔螢幕，期間無法鎖定 Mac。「可鎖定」模式以黑色視窗遮住螢幕，仍可鎖定 Mac。",
             "切り離しと黒画面では仮想ディスプレイが自動的に有効になります。「ロック不可」は画面を占有するため、使用中は Mac をロックできません。「ロック可」は黒いウインドウで画面を覆うため、ロックできます。"),
         "Lock while away (experimental)": Translation("离开时锁屏（实验性）", "離開時鎖定螢幕（實驗性）", "離席時にロック（試験中）"),
-        "The Mac locks before local screens return, including when another client takes over. If the lock cannot be confirmed, the screens stay protected.": Translation(
-            "断开或被其他客户端接管时，Mac 会先锁定再恢复本地屏幕。无法确认锁定时，屏幕会继续受保护。",
-            "中斷連線或由其他用戶端接管時，Mac 會先鎖定再恢復本機螢幕。無法確認鎖定時，螢幕會繼續受到保護。",
-            "切断時や別のクライアントへの切り替え時には、Mac をロックしてから本体の画面を復帰させます。ロックを確認できない場合は画面の保護を続けます。"),
-        "Unlock it automatically when a client reconnects": Translation(
-            "客户端重新连接时自动解锁",
-            "用戶端重新連線時自動解鎖",
-            "再接続時に自動でロック解除"),
+        "Screens stay hidden until lock confirmation (about 25 s by default).": Translation(
+            "确认锁定后才恢复本机屏幕，默认约需 25 秒。",
+            "確認鎖定後才恢復本機螢幕，預設約需 25 秒。",
+            "ロックを確認するまで画面を隠します（通常約 25 秒）。"),
+        "Automatically unlock a fresh session": Translation(
+            "建立新会话时自动解锁",
+            "建立新工作階段時自動解鎖",
+            "新規セッションで自動的にロック解除"),
         "Needs one of the Detach/Blank modes above.": Translation(
             "需要先在上方选择断开屏幕或黑屏。",
             "請先在上方選擇中斷螢幕或黑畫面。",
             "上で切り離しまたは黒画面を選択してください。"),
         "Lock the Mac when the last client disconnects": Translation(
             "最后一个客户端断开时锁定 Mac", "最後一個用戶端中斷連線時鎖定 Mac", "最後のクライアントの切断時に Mac をロック"),
-        "Anyone at this Mac may see and use your desktop after disconnect.": Translation(
-            "断开后，Mac 旁的人可能看到并操作你的桌面。", "中斷後，Mac 旁的人可能看到並操作你的桌面。", "切断後、この Mac の前にいる人がデスクトップを見たり操作したりできる場合があります。"),
-        "Automatic unlock types your account password into the shared Mac session. System shortcuts and secure input can bypass local input filtering.": Translation(
-            "自动解锁会在共享的 Mac 会话中输入你的账户密码。系统快捷键和安全输入可能绕过本地输入过滤。",
-            "自動解鎖會在共用的 Mac 工作階段中輸入你的帳號密碼。系統快速鍵和安全輸入可能略過本機輸入過濾。",
-            "自動解除では共有中の Mac にアカウントのパスワードを入力します。システムのショートカットやセキュア入力は本体の入力制限を通過する場合があります。"),
+        "After a 2.5 s reconnect window, anyone at the Mac may see and use your desktop.": Translation(
+            "断开 2.5 秒后，本机旁的人可能看到并操作你的桌面。",
+            "中斷 2.5 秒後，本機旁的人可能看到並操作你的桌面。",
+            "切断から 2.5 秒後、Mac の前にいる人がデスクトップを見たり操作したりできる場合があります。"),
+        "Detach locks before wake. Automatic unlock types your password. A fast reconnect or takeover requires manual unlock. Secure input can bypass local filtering.": Translation(
+            "断开物理屏模式会在唤醒前锁定 Mac。自动解锁会代为输入密码，快速重连或接管需手动解锁。安全输入可能绕过本机输入过滤。",
+            "中斷實體螢幕模式會在喚醒前鎖定 Mac。自動解鎖會代為輸入密碼，快速重新連線或接管需手動解鎖。安全輸入可能略過本機輸入過濾。",
+            "切り離し時はスリープ解除前にロックします。自動解除ではパスワードが入力されます。再接続や引き継ぎ時は手動で解除してください。セキュア入力はフィルターを通らない場合があります。"),
 
         // Input
         "Keyboard": Translation("键盘", "鍵盤", "キーボード"),

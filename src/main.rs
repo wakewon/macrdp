@@ -38,6 +38,7 @@ mod health;
 mod input;
 mod keyboard_layout;
 mod local_socket;
+mod lock_activity;
 mod logging;
 mod main_display;
 mod monitor_layout;
@@ -387,12 +388,10 @@ struct Args {
     /// While an RDP client is connected, disable every physical display
     /// (built-in panel + any external monitors) so the Mac is headless
     /// via the virtual display alone: backlights off, no menu bar, no
-    /// windows can be placed there, cursor can't cross onto them. As
-    /// soon as the last client disconnects, the displays come back and
-    /// the local workspace is restored. Also restored on clean exit
-    /// and — even if Drop doesn't run (signal, crash) — at the next
-    /// user logout via the session-scoped CGConfigure. Only valid with
-    /// --virtual-display.
+    /// windows can be placed there, cursor can't cross onto them.
+    /// Locks before waking the displays. Restore panels after reconnect
+    /// grace and any requested lock. Requires --virtual-display and the
+    /// bundled shield helper, as do both blanking modes.
     #[arg(long)]
     detach_primary: bool,
 
@@ -417,14 +416,13 @@ struct Args {
     /// locking, because loginwindow cannot draw onto a captured display; and
     /// (2) no ~250 ms desktop flash when the client resizes, because a window
     /// survives a display reconfiguration whereas a gamma LUT is reset by it.
-    /// The trade-off: without the capture the local pointer is NOT confined,
-    /// so someone at the machine can move it and disturb the remote cursor
-    /// (their clicks are swallowed by the shield). Mutually exclusive with
-    /// --detach-primary and --capture-primary. Only valid with
-    /// --virtual-display.
+    /// All three hiding modes filter ordinary local input. Secure input
+    /// and system shortcuts can bypass this. Requires --virtual-display.
     #[arg(long)]
     shield_primary: bool,
 
+    /// Implied by --detach-primary and --main-display-while-connected.
+    /// Virtual displays are always removed at session end.
     /// Make windows follow you between the local built-in screen and the
     /// remote virtual display (opt-in; needs --virtual-display, in plain mode
     /// or a headless mode). macOS already rehomes windows on removal.
@@ -444,16 +442,15 @@ struct Args {
     #[arg(long)]
     main_display_while_connected: bool,
 
-    /// Lock before returning the desktop to local use (headless default).
+    /// Lock before restoring local screens in Detach and Blank modes.
+    /// Wait 2.5 s plus LOCK_ON_DISCONNECT_DELAY_MS (default 22500).
+    /// Enabled by default in the preview. Opting out can expose windows
+    /// on the local desktop after the 2.5 s reconnect grace. macOS only.
     #[arg(long)]
     lock_on_disconnect: bool,
 
-    /// Leave the desktop accessible locally after a normal detach disconnect.
-    #[arg(
-        long,
-        requires = "detach_primary",
-        conflicts_with = "lock_on_disconnect"
-    )]
+    /// Allow local desktop access after a normal disconnect in hiding modes.
+    #[arg(long, conflicts_with = "lock_on_disconnect")]
     no_lock_on_disconnect: bool,
 
     /// EXPERIMENTAL, opt-in. Type the account password into the lock screen
@@ -463,9 +460,8 @@ struct Args {
     /// passed (config AUTO_UNLOCK=1); a no-op when the screen isn't locked,
     /// and skipped entirely under --skip-auth (where the password was never
     /// PAM-validated). Off by default because the effect lands on the
-    /// PHYSICAL machine: once it fires, anyone standing at that Mac has a
-    /// live desktop, and it undoes a lock it did not set — someone may have
-    /// locked it deliberately. Reuses the same credential PAM already
+    /// shared console. Skipped on protected handoffs, including fast
+    /// reconnects. Reuses the credential PAM already
     /// validated at startup, so no fresh keychain read. Verified on one
     /// machine, one macOS version, one keyboard layout; rests on typing
     /// real keycode events into a secure field, a private lock-state check,
@@ -1735,6 +1731,16 @@ fn make_tls_acceptor(
     })
 }
 
+impl Args {
+    /// Window gathering is independent of the lifetime of the display.
+    fn follow_windows(&self) -> bool {
+        self.virtual_display
+            && (self.detach_primary
+                || self.main_display_while_connected
+                || self.restore_windows_on_disconnect)
+    }
+}
+
 /// cfg-safe wrapper around the macOS-only window-gather so the cross-platform
 /// overlay watcher compiles on Linux CI. Returns the number of windows moved.
 #[cfg(target_os = "macos")]
@@ -1744,6 +1750,30 @@ fn restore_gather_windows(display_id: u32) -> usize {
 #[cfg(not(target_os = "macos"))]
 fn restore_gather_windows(_display_id: u32) -> usize {
     0
+}
+
+/// Safety buffer after a real disconnect
+/// before `--lock-on-disconnect` actually locks the screen. Default chosen to
+/// clear the documented blank-recovery worst case (~12-15s drop-then-ARC-
+/// reconnect cycle, see docs/known-quirks.md) with real margin — a false-
+/// positive lock mid a legitimate self-heal is a worse outcome than staying
+/// unlocked a bit longer than strictly necessary after a genuine disconnect.
+/// Tunable via MACRDP_LOCK_ON_DISCONNECT_DELAY_MS / config
+/// LOCK_ON_DISCONNECT_DELAY_MS.
+const LOCK_ON_DISCONNECT_DELAY_DEFAULT_MS: u64 = 22_500; // In addition to the protected 2.5 s reconnect grace.
+
+fn parse_lock_on_disconnect_delay_ms(env_override: Option<&str>) -> u64 {
+    env_override
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(LOCK_ON_DISCONNECT_DELAY_DEFAULT_MS)
+}
+
+fn lock_on_disconnect_delay_ms() -> u64 {
+    parse_lock_on_disconnect_delay_ms(
+        std::env::var("MACRDP_LOCK_ON_DISCONNECT_DELAY_MS")
+            .ok()
+            .as_deref(),
+    )
 }
 
 /// Total Return-keypress SUBMISSIONS sent while trying to auto-unlock the
@@ -2196,8 +2226,9 @@ fn spawn_primary_overlay_watcher(
         let mut connected = false;
         let mut main = None;
         let mut failures = 0;
+        let mut disconnected = None;
         loop {
-            if connected && tracker.privacy.is_some() {
+            if (connected || disconnected.is_some()) && tracker.privacy.is_some() {
                 tokio::select! {
                     _ = tracker.notify.notified() => {},
                     _ = tokio::time::sleep(Duration::from_millis(350)) => {},
@@ -2210,6 +2241,25 @@ fn spawn_primary_overlay_watcher(
                 continue;
             };
             if tracker.count.load(Ordering::SeqCst) == 0 {
+                if let Some(privacy) = &tracker.privacy {
+                    let since = disconnected.get_or_insert_with(std::time::Instant::now);
+                    if tracker.resumable.load(Ordering::SeqCst)
+                        && !tracker.is_aborted()
+                        && privacy.hold(since.elapsed())
+                    {
+                        match privacy.reconcile() {
+                            Ok(false) => {
+                                failures = 0;
+                                continue;
+                            }
+                            Ok(true) if failures < 7 => {
+                                failures += 1;
+                                continue;
+                            }
+                            _ => tracker.abort_private_session(),
+                        }
+                    }
+                }
                 let physical = session.physical_main;
                 let mut release = || {
                     drop(displays.take());
@@ -2219,7 +2269,10 @@ fn spawn_primary_overlay_watcher(
                         AUTO_UNLOCK_SUBMISSIONS.store(0, Ordering::SeqCst);
                         AUTO_UNLOCK_GAVE_UP.store(false, Ordering::SeqCst);
                     }
-                    privacy.finish(connected && !tracker.is_aborted(), release);
+                    privacy.finish(
+                        tracker.resumable.load(Ordering::SeqCst) && !tracker.is_aborted(),
+                        release,
+                    );
                 } else {
                     if make_main && main.is_none() {
                         main_display::restore();
@@ -2230,6 +2283,8 @@ fn spawn_primary_overlay_watcher(
                 if connected && follow_windows {
                     restore_gather_windows(physical);
                 }
+                tracker.resumable.store(false, Ordering::SeqCst);
+                disconnected = None;
                 tracker.released.notify_waiters();
                 connected = false;
                 failures = 0;
@@ -2273,6 +2328,7 @@ fn spawn_primary_overlay_watcher(
 
                 continue;
             }
+            disconnected = None;
             if !connected {
                 connected = true;
                 if make_main {
@@ -2284,7 +2340,8 @@ fn spawn_primary_overlay_watcher(
                 // Serialize password entry with teardown. An old background
                 // worker must never unlock a newly locked desktop.
                 if let Some(password) = &auto_unlock {
-                    if tracker.is_aborted()
+                    if tracker.takeover.load(Ordering::SeqCst)
+                        || tracker.is_aborted()
                         || !matches!(
                             tracker.privacy.as_ref().map(|p| p.reconcile()),
                             Some(Ok(false))
@@ -2582,7 +2639,12 @@ fn args_from_config(path: &Path) -> Result<Args> {
     }
     if on("LOCK_ON_DISCONNECT", false) {
         argv.push("--lock-on-disconnect".into());
-    } else if get("PRIMARY_MODE", "none") == "detach" && get("LOCK_ON_DISCONNECT", "1") == "0" {
+    } else if get("LOCK_ON_DISCONNECT", "1") == "0"
+        && (matches!(
+            get("PRIMARY_MODE", "none").as_str(),
+            "detach" | "shield" | "capture"
+        ) || on("CAPTURE_PRIMARY", false))
+    {
         argv.push("--no-lock-on-disconnect".into());
     }
     if on("AUTO_UNLOCK", false) {
@@ -2831,6 +2893,11 @@ fn args_from_config(path: &Path) -> Result<Args> {
         // on disconnect (macOS 26.x won't do it in-process), restart under
         // launchd to restore it. Env-read at the disconnect edge.
         ("DETACH_RESTART_ON_STUCK", "MACRDP_DETACH_RESTART_ON_STUCK"),
+        // Safety-buffer delay (--lock-on-disconnect) before locking the screen. Env-read at the disconnect edge via lock_on_disconnect_delay_ms().
+        (
+            "LOCK_ON_DISCONNECT_DELAY_MS",
+            "MACRDP_LOCK_ON_DISCONNECT_DELAY_MS",
+        ),
         // --multi-monitor: the most monitors a mid-session layout may have
         // (CaptureDisplay::monitor_count).
         ("MULTI_MONITOR_MAX", "MACRDP_MULTI_MONITOR_MAX"),
@@ -3122,9 +3189,8 @@ async fn async_main() -> Result<()> {
         );
     }
     let headless = args.detach_primary || args.capture_primary || args.shield_primary;
-    if args.no_lock_on_disconnect {
-        warn!("detach will return the desktop to local use without locking on disconnect");
-    }
+    let lock_activity = (headless && !args.no_lock_on_disconnect)
+        .then(|| Arc::new(lock_activity::ConnectionActivity::default()));
     let mut session_tracker = capture::SessionTracker::default();
     // Shared slots so the signal handler and the session-transition
     // watcher can drop the display RAII guards before process::exit and
@@ -3144,7 +3210,7 @@ async fn async_main() -> Result<()> {
         session_tracker.privacy = Some(Arc::new(privacy::Privacy::new(
             args.detach_primary,
             args.capture_primary,
-            args.no_lock_on_disconnect,
+            lock_activity.clone(),
             captured_primary.clone(),
             shielded_primary.clone(),
             !args.allow_sleep,
@@ -3333,7 +3399,7 @@ async fn async_main() -> Result<()> {
         spawn_primary_overlay_watcher(
             session_tracker.clone(),
             args.main_display_while_connected,
-            args.restore_windows_on_disconnect || args.main_display_while_connected,
+            args.follow_windows(),
             auto_unlock.then(|| Arc::clone(&password)),
         );
         if args.make_primary && args.restore_windows_on_disconnect && !headless {
@@ -3760,6 +3826,8 @@ async fn async_main() -> Result<()> {
     // - auth hardening (Tier 1.2): per-IP rate-limit + lockout + audit log. On by
     //   default (MACRDP_CONN_GUARD=0 disables);
     // - an authenticated client keeps the displays awake ahead of its session;
+    // - with --lock-on-disconnect, reconnect activity, so a pending lock holds for
+    //   a client still handshaking;
     // - the client's keyboard-layout id, for the input handler to auto-select a
     //   matching non-US layout when --keyboard-layout is unset.
     // - the input-reset flag, so the input handler clears held modifiers and
@@ -3788,6 +3856,9 @@ async fn async_main() -> Result<()> {
     }
     if args.virtual_display {
         hooks.push(Box::new(session_tracker));
+    }
+    if let Some(activity) = &lock_activity {
+        hooks.push(Box::new(lock_activity::ActivityHook(Arc::clone(activity))));
     }
     hooks.push(Box::new(conn_hooks::KeyboardLayoutHook(
         keyboard_layout_klid,
@@ -4160,6 +4231,32 @@ mod lock_on_disconnect_tests {
         );
     }
 
+    use super::{parse_lock_on_disconnect_delay_ms, LOCK_ON_DISCONNECT_DELAY_DEFAULT_MS};
+
+    #[test]
+    fn defaults_when_unset_or_garbage() {
+        assert_eq!(
+            parse_lock_on_disconnect_delay_ms(None),
+            LOCK_ON_DISCONNECT_DELAY_DEFAULT_MS
+        );
+        assert_eq!(
+            parse_lock_on_disconnect_delay_ms(Some("not-a-number")),
+            LOCK_ON_DISCONNECT_DELAY_DEFAULT_MS
+        );
+        assert_eq!(
+            parse_lock_on_disconnect_delay_ms(Some("")),
+            LOCK_ON_DISCONNECT_DELAY_DEFAULT_MS
+        );
+    }
+
+    #[test]
+    fn honors_a_valid_override() {
+        assert_eq!(parse_lock_on_disconnect_delay_ms(Some("5000")), 5000);
+        // Surrounding whitespace tolerated (matches env_u64 elsewhere).
+        assert_eq!(parse_lock_on_disconnect_delay_ms(Some(" 100 ")), 100);
+        assert_eq!(parse_lock_on_disconnect_delay_ms(Some("0")), 0);
+    }
+
     #[test]
     fn lock_on_disconnect_alone_parses_without_a_headless_mode() {
         // The flag is accepted by clap on its own; the no-headless-mode case
@@ -4355,6 +4452,24 @@ mod config_tests {
         let p = write_temp("rs0", "REVERSE_SCROLL=0\n");
         assert!(!args_from_config(&p).unwrap().reverse_scroll);
         fs::remove_file(&p).ok();
+    }
+
+    #[test]
+    fn window_gather_is_implied_by_detach_or_remote_main() {
+        for (mode, main, gather, expected) in [
+            ("none", 0, 0, false),
+            ("none", 1, 0, true),
+            ("detach", 0, 0, true),
+            ("shield", 0, 0, false),
+            ("capture", 0, 0, false),
+            ("shield", 0, 1, true),
+            ("none", 0, 1, true),
+        ] {
+            let p = write_temp("window_policy", &format!("VIRTUAL_DISPLAY=1\nPRIMARY_MODE={mode}\nMAIN_DISPLAY_WHILE_CONNECTED={main}\nRESTORE_WINDOWS_ON_DISCONNECT={gather}\n"));
+            let args = args_from_config(&p).unwrap();
+            fs::remove_file(p).ok();
+            assert_eq!(args.follow_windows(), expected, "{mode} {main} {gather}");
+        }
     }
 
     #[test]

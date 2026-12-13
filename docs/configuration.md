@@ -451,9 +451,9 @@ notes in `docs/known-quirks.md` for the full story and the tuning history.
 
 By default the client chooses the size at connect and can resize the same display mid-session. The required dimensions (`VD_WIDTH` and `VD_HEIGHT` in `config.env`) are the fallback. To keep the display size fixed when a client rotates or resizes its window, add `--no-client-resolution` (`EXTRA_FLAGS="--no-client-resolution"`). For dynamic sizing with a ceiling, use `--max-client-size WxH` (`MAX_CLIENT_SIZE`).
 
-Like plugging in an external monitor, adding, resizing or removing a virtual screen can move windows and desktop icons. macrdp keeps a snapshot of physical screen positions in memory. It tries to restore them on disconnect if the display ids and dimensions still match. In plain extended mode it also checks for changes after attaching or resizing the virtual display. Use `Ctrl+Alt+G` to gather windows on demand or `--restore-windows-on-disconnect` to gather them onto the remote screen at connect and back onto the Mac at disconnect. Neither restores individual window positions.
+As with an external monitor, macOS may move windows and desktop icons when the screen appears, changes size or disappears. macrdp keeps a snapshot of physical screen positions in memory. It tries to restore them on disconnect if the display ids and dimensions still match. In plain extended mode it also checks for changes after attaching or resizing the virtual display. Use `Ctrl+Alt+G` to gather windows on demand or `--restore-windows-on-disconnect` to gather them onto the remote screen at connect and back onto the Mac at disconnect. Neither restores individual window positions. Detach and remote main mode always gather windows. The controller shows the switch checked and disabled in either case and remembers the previous preference. All virtual displays are removed at final teardown regardless of window gathering or locking.
 
-macrdp reuses stable display identities and no longer saves session sizes. At startup in virtual mode it tries to remove `last-session-size` and `last-session-size.tmp` from `~/Library/Application Support/macrdp/`. It skips symlinks and files outside the old size format. macOS may retain ColorSync profiles and remembered display settings. macrdp leaves these system records, including older profiles, alone. See [macOS gotchas](macos-gotchas.md).
+macrdp reuses stable display identities and no longer saves session sizes. At startup in virtual mode it tries to remove `last-session-size` and `last-session-size.tmp` from `~/Library/Application Support/macrdp/`. It skips symlinks and files outside the old size format. macOS may retain ColorSync profiles and remembered display settings. macrdp never deletes system display records or older profiles. See [macOS gotchas](macos-gotchas.md).
 
 To go *fully* headless while a client is connected, choose one of these options.
 
@@ -461,7 +461,15 @@ To go *fully* headless while a client is connected, choose one of these options.
 - **`--capture-primary`** — takes exclusive `CGDisplayCapture` of every physical display and forces the gamma LUT to map every input to black. Backlight stays on but panels render solid black. Uses only public CG symbols.
 - **`--shield-primary`** — covers the local screens with opaque black windows while allowing the Mac to lock.
 
-macrdp releases these guards on disconnect. The time needed to re-enable a detached screen depends on the hardware and macOS version.
+All three modes require the bundled `macrdpshield` helper and permission to filter local input. Detach requests a lock before waking the displays. Panels that wake late are checked again during a session. These modes share the logged-in console. A helper crash, secure input or a display change can defeat local protection.
+
+Selecting Detach in the controller initially enables locking. You can turn it off independently of automatic unlock.
+
+- **`LOCK_ON_DISCONNECT=0` (explicit opt-out in this preview)** keeps the display and guards for a 2.5 s reconnect grace. On normal return the desktop can be **visible and usable locally**, including windows moved by macOS even with `RESTORE_WINDOWS_ON_DISCONNECT=0`.
+- **`LOCK_ON_DISCONNECT=1`** keeps the guards for an additional `LOCK_ON_DISCONNECT_DELAY_MS` (default 22500, total about 25 s). An in-progress handshake can extend this by up to 30 s. macrdp waits for lock confirmation before restoring the screens. If confirmation fails, the screens can remain hidden. Set Require password to Immediately for the screen saver fallback.
+- **`AUTO_UNLOCK=1`** independently allows automatic password entry on a fresh authenticated session. A new connection taking over a protected desktop must unlock manually. Neither option applies to plain virtual displays.
+
+A protection failure or orderly service shutdown with a protected desktop requests a lock even when normal disconnect locking is off. Hardware and macOS determine how quickly detached screens return.
 
 > **⚠ Security caveat for `--capture-primary`: the Mac cannot be locked while it's engaged.**
 > Choosing Apple menu → Lock Screen (or ⌃⌘Q) appears to work but silently does nothing — the

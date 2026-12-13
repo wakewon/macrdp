@@ -2960,17 +2960,8 @@ mod macos {
         fn drop(&mut self) {
             tracing::info!(
                 shielded_count = self.shielded.len(),
-                "ShieldedPrimary::drop running — lowering shields + restoring layout"
+                "restoring shielded layout under the session helper"
             );
-
-            // Lower the shields first so the panels are usable again even if
-            // the arrangement restore below fails.
-            if let Err(e) = crate::shield::hide() {
-                tracing::warn!(
-                    "could not lower the shield windows: {e:#} — they will vanish \
-                     when the helper exits with this process"
-                );
-            }
 
             // Restore any vd→physical mirror `install` broke, so the built-in
             // panel shows the desktop again between sessions. The un-mirror was
