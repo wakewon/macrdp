@@ -2212,6 +2212,10 @@ fn spawn_primary_overlay_watcher(
                     drop(displays.take());
                 };
                 if let Some(privacy) = &tracker.privacy {
+                    if auto_unlock.is_some() && virtual_display::screen_is_locked() == Some(false) {
+                        AUTO_UNLOCK_SUBMISSIONS.store(0, Ordering::SeqCst);
+                        AUTO_UNLOCK_GAVE_UP.store(false, Ordering::SeqCst);
+                    }
                     privacy.finish(release);
                 } else {
                     if make_main && main.is_none() {
@@ -2315,14 +2319,18 @@ fn spawn_primary_overlay_watcher(
             if let Some(privacy) = &tracker.privacy {
                 match privacy.reconcile() {
                     Ok(false) => failures = 0,
-                    result => {
+                    Ok(true) => {
+                        // Several panels may wake in consecutive polls. Allow
+                        // successful repairs time to settle, but bound a loop
+                        // where WindowServer silently ignores every disable.
                         failures += 1;
-                        if let Err(error) = result {
-                            warn!(%error,"physical display check failed");
-                        }
-                        if failures >= 3 {
+                        if failures >= 8 {
                             tracker.abort_private_session();
                         }
+                    }
+                    Err(error) => {
+                        warn!(%error,"physical protection failed");
+                        tracker.abort_private_session();
                     }
                 }
             }

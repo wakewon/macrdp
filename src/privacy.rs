@@ -52,18 +52,7 @@ impl Privacy {
             let guard = crate::install_overlay("detach", DetachedPrimary::install, id).await?;
             *self.detached.lock().unwrap() = Some(guard);
             *self.changed.lock().unwrap() = Some(Instant::now());
-            // WindowServer can report a successful transaction before the
-            // panel actually disappears. Require two clean samples.
-            let mut clean = false;
-            for _ in 0..12 {
-                tokio::time::sleep(Duration::from_millis(200)).await;
-                let stable = !self.reconcile()?;
-                if stable && clean {
-                    return Ok(());
-                }
-                clean = stable;
-            }
-            anyhow::bail!("physical displays did not stay detached");
+            self.settle().await?;
         } else if self.capture {
             let guard = crate::install_overlay("capture", CapturedPrimary::install, id).await?;
             *self.captured.lock().unwrap() = Some(guard);
@@ -75,9 +64,28 @@ impl Privacy {
         Ok(())
     }
 
+    pub async fn settle(&self) -> Result<()> {
+        // WindowServer can report a successful transaction before the
+        // panel actually disappears. Require two clean samples.
+        let mut clean = false;
+        for _ in 0..12 {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let stable = !self.reconcile()?;
+            if stable && clean {
+                return Ok(());
+            }
+            clean = stable;
+        }
+        anyhow::bail!("physical displays did not stay detached");
+    }
+
     pub fn reconcile(&self) -> Result<bool> {
         #[cfg(target_os = "macos")]
         {
+            ensure!(
+                crate::shield::connected(),
+                "physical shield helper disconnected"
+            );
             ensure!(
                 self.input
                     .lock()
@@ -111,11 +119,11 @@ impl Privacy {
             let _ = child.kill();
             let _ = child.wait();
         }
-        #[cfg(target_os = "macos")]
-        wait_for_lock();
-        drop(self.detached.lock().unwrap().take());
-        drop(self.shielded.lock().unwrap().take());
-        release();
+        let physical = (
+            self.detached.lock().unwrap().take(),
+            self.shielded.lock().unwrap().take(),
+        );
+        release_locked(physical, wait_for_lock, release);
         #[cfg(target_os = "macos")]
         {
             let _ = crate::shield::hide();
@@ -149,6 +157,17 @@ fn confirm_lock(mut read: impl FnMut() -> Option<bool>, mut poll: impl FnMut()) 
     false
 }
 
+// Keep both guards alive through the final lock check. Restoring the
+// layout requires the virtual display, so it must outlive the guards.
+fn release_locked<T>(physical: T, lock: impl FnOnce(), release: impl FnOnce()) {
+    lock();
+    drop(physical);
+    release();
+}
+
+#[cfg(not(target_os = "macos"))]
+fn wait_for_lock() {}
+
 #[cfg(target_os = "macos")]
 fn wait_for_lock() {
     while !lock() {
@@ -163,6 +182,24 @@ mod local_input;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn installed_guard_survives_until_lock_and_drops_before_virtual_display() {
+        use std::cell::RefCell;
+        struct Guard<'a>(&'a RefCell<Vec<&'static str>>);
+        impl Drop for Guard<'_> {
+            fn drop(&mut self) {
+                self.0.borrow_mut().push("physical");
+            }
+        }
+        let events = RefCell::new(Vec::new());
+        release_locked(
+            Some(Guard(&events)),
+            || events.borrow_mut().push("locked"),
+            || events.borrow_mut().push("virtual"),
+        );
+        assert_eq!(*events.borrow(), ["locked", "physical", "virtual"]);
+    }
+
     #[test]
     fn lock_requires_consecutive_positive_readings() {
         let mut states = [Some(true), None, Some(false), Some(true), Some(true)].into_iter();

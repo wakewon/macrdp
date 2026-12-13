@@ -2,6 +2,7 @@
 //! own posted events alone. Secure input and system shortcuts can bypass
 //! session taps. This is not an independent login session.
 use anyhow::{ensure, Result};
+use core_foundation::base::CFRelease;
 use std::ffi::c_void;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -28,7 +29,6 @@ extern "C" {
     fn CFRunLoopAddSource(runloop: Ref, source: Ref, mode: Ref);
     fn CFRunLoopRunInMode(mode: Ref, seconds: f64, return_after_source: u8) -> i32;
     static kCFRunLoopDefaultMode: Ref;
-    fn CFRelease(object: Ref);
 }
 
 extern "C" fn filter(_: Ref, kind: u32, event: Ref, _: Ref) -> Ref {

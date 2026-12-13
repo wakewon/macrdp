@@ -1898,7 +1898,7 @@ impl CaptureDisplay {
         // again on a resize. Create once at the negotiated primary size.
         let mut slot = gate.take().expect("virtual display gate");
         let fresh = slot.is_none();
-        if slot.is_none() {
+        if fresh {
             let primary = self
                 .session_layout
                 .lock()
@@ -1956,6 +1956,20 @@ impl CaptureDisplay {
             );
         }
         let updates = setup.build_updates(width, height).await?;
+        if let Some(privacy) = &tracker.privacy {
+            // Capture startup may span a dock wake. Check again before
+            // publishing the input target or handing frames to IronRDP.
+            if privacy.reconcile()? {
+                privacy.settle().await?;
+            }
+            #[cfg(target_os = "macos")]
+            if fresh && privacy.detach {
+                anyhow::ensure!(
+                    crate::virtual_display::screen_is_locked() == Some(true),
+                    "console unlocked during setup"
+                );
+            }
+        }
         displays.ready();
         Ok(updates)
     }
@@ -4373,6 +4387,25 @@ mod tests {
                 std::future::pending().await
             }
         }
+    }
+
+    #[tokio::test]
+    async fn protection_loss_ends_a_pending_stream_and_blocks_queued_frames() {
+        let tracker = SessionTracker::default();
+        let mut waiting = CountedUpdates::new(Box::new(OneUpdate(false)), tracker.clone());
+        let mut queued = CountedUpdates::new(Box::new(OneUpdate(true)), tracker.clone());
+        let stop = async {
+            tokio::task::yield_now().await;
+            tracker.abort_private_session();
+        };
+        let (update, ()) = tokio::join!(
+            tokio::time::timeout(Duration::from_secs(1), waiting.next_update()),
+            stop
+        );
+        assert!(update.unwrap().unwrap().is_none());
+        assert!(queued.next_update().await.unwrap().is_none());
+        drop((queued, waiting));
+        assert_eq!(tracker.count.load(Ordering::SeqCst), 0);
     }
 
     fn deferred(

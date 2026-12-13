@@ -1538,6 +1538,22 @@ mod macos {
         /// the live id after a wake. Never disable the last working screen.
         pub fn reconcile(&mut self) -> Result<bool> {
             let virtual_display_id = super::current_id(self.virtual_id);
+            // A mirrored panel may be online but absent from the active
+            // list. Separate it before counting clean samples. Removing the
+            // session-only mirror master on teardown retires this relation.
+            let vd = CGDisplay::new(virtual_display_id);
+            if vd.is_in_mirror_set() {
+                let panels: Vec<_> = online_displays()
+                    .map_err(|e| anyhow!("online displays: CGError {e}"))?
+                    .into_iter()
+                    .filter(|&id| CGDisplay::new(id).mirrors_display() == virtual_display_id)
+                    .collect();
+                if panels.is_empty() {
+                    return Err(anyhow!("virtual display has no independent framebuffer"));
+                }
+                break_mirror(virtual_display_id, &panels)?;
+                return Ok(true);
+            }
             let actives = CGDisplay::active_displays()
                 .map_err(|e| anyhow!("CGGetActiveDisplayList: CGError {e}"))?;
             let ids = super::detach_targets(virtual_display_id, &actives)
@@ -1545,7 +1561,6 @@ mod macos {
             if ids.is_empty() {
                 return Ok(false);
             }
-            let vd = CGDisplay::new(virtual_display_id);
             let vd_width = vd.bounds().size.width.round() as i32;
             let detached: Vec<_> = ids
                 .into_iter()
@@ -1605,7 +1620,10 @@ mod macos {
                 .map_err(|e| anyhow!("CGBeginDisplayConfiguration (disable-tx): CGError {e}"))?;
             for (id, _) in detached {
                 if CGDisplay::new(*id).is_active() {
-                    self.enabler.set(config, *id, false)?;
+                    if let Err(error) = self.enabler.set(config, *id, false) {
+                        let _ = any.cancel_configuration(&config);
+                        return Err(error);
+                    }
                 }
             }
             any.complete_configuration(&config, CGConfigureOption::ConfigureForAppOnly)
@@ -2144,6 +2162,24 @@ mod macos {
         }
     }
 
+    fn break_mirror(id: u32, panels: &[u32]) -> Result<()> {
+        let vd = CGDisplay::new(id);
+        let config = vd
+            .begin_configuration()
+            .map_err(|e| anyhow!("begin unmirror: CGError {e}"))?;
+        let null_master = CGDisplay::new(0);
+        for panel in panels {
+            if let Err(e) =
+                CGDisplay::new(*panel).configure_display_mirror_of_display(&config, &null_master)
+            {
+                let _ = vd.cancel_configuration(&config);
+                return Err(anyhow!("break mirror for {panel}: CGError {e}"));
+            }
+        }
+        vd.complete_configuration(&config, CGConfigureOption::ConfigureForAppOnly)
+            .map_err(|e| anyhow!("complete unmirror: CGError {e}"))
+    }
+
     /// Re-mirror `panels` onto the vd — the undo of the `install` mirror-break
     /// on single-panel auto-mirror hardware. One function because it MUST run
     /// from three places with identical semantics: `Drop` (clean disconnect),
@@ -2286,29 +2322,7 @@ mod macos {
             // they cannot see locally.
             let mut displaced = false;
             if !broke_mirror.is_empty() {
-                let any = CGDisplay::new(virtual_display_id);
-                // kCGNullDirectDisplay (id 0) as the mirror master = "mirror
-                // nothing" = break the mirror.
-                let null_master = CGDisplay::new(0);
-                let unmirror = || -> Result<()> {
-                    let config = any.begin_configuration().map_err(|e| {
-                        anyhow!("CGBeginDisplayConfiguration (unmirror-tx): CGError {e}")
-                    })?;
-                    for id in &broke_mirror {
-                        CGDisplay::new(*id)
-                            .configure_display_mirror_of_display(&config, &null_master)
-                            .map_err(|e| {
-                                anyhow!(
-                                    "CGConfigureDisplayMirrorOfDisplay(break {id}): CGError {e}"
-                                )
-                            })?;
-                    }
-                    any.complete_configuration(&config, CGConfigureOption::ConfigureForAppOnly)
-                        .map_err(|e| {
-                            anyhow!("CGCompleteDisplayConfiguration (unmirror-tx): CGError {e}")
-                        })
-                };
-                unmirror().context(
+                break_mirror(virtual_display_id, &broke_mirror).context(
                     "could not break the vd↔physical mirror — refusing to engage \
                      --shield-primary rather than shield a display that shares the \
                      client's framebuffer",
@@ -2657,32 +2671,12 @@ mod macos {
             })
         }
 
-        /// Re-fit the shields, **fire-and-forget on a detached thread**.
-        ///
-        /// Unlike [`CapturedPrimary::reassert_blanking`] — a pair of
-        /// synchronous CG calls costing microseconds — this is a loopback round
-        /// trip to another process. The call sites in `capture.rs` run on the
-        /// latency-sensitive resize path (one of them while holding the
-        /// `VirtualDisplay` mutex, and three more from the post-gather sweep),
-        /// so doing it inline would put a multi-second worst case — a dead or
-        /// wedged helper — onto a hot path and hold that mutex across it.
-        ///
-        /// Detaching is safe precisely because this call is **not required for
-        /// correctness**: a shield window survives a display reconfiguration
-        /// (that is the entire premise of the mode), and the helper re-derives
-        /// its shields on every screen-layout change anyway. This is belt to
-        /// that suspenders, sent because the private `CGVirtualDisplay
-        /// applySettings` is known not to emit a public reconfiguration event.
-        ///
-        /// Always returns 0 (nothing to report synchronously); failures are
-        /// logged from the thread.
+        /// Serialize this with Drop through the guard slot. A detached
+        /// SHOW task can arrive after HIDE and blank an idle Mac indefinitely.
         pub fn reassert_blanking(&self) -> usize {
-            let vd = super::current_id(self.virtual_id);
-            std::thread::spawn(move || {
-                if let Err(e) = crate::shield::show(&[vd]) {
-                    tracing::warn!("could not re-fit shields after a display change: {e:#}");
-                }
-            });
+            if let Err(e) = crate::shield::show(&[super::current_id(self.virtual_id)]) {
+                tracing::warn!("could not re-fit shields after a display change: {e:#}");
+            }
             0
         }
 
