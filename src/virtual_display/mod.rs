@@ -1479,11 +1479,12 @@ mod macos {
 
     // ConfigureForAppOnly lives as long as the CGS connection. Each batch
     // has its own process so its view of the active list cannot go stale
-    // in the server, and exit rolls back the changes even after CGError
-    // 1001/1014. The server alone owns the virtual display.
+    // in the server. Explicitly re-enable panels on EOF before closing the
+    // CGS connection. The server alone owns the virtual display.
     struct Batch {
         child: std::process::Child,
         socket: std::os::unix::net::UnixStream,
+        ids: Vec<u32>,
     }
 
     impl Batch {
@@ -1516,7 +1517,11 @@ mod macos {
                 .stdin(Stdio::from(OwnedFd::from(peer)))
                 .stdout(Stdio::null())
                 .spawn()?;
-            let mut batch = Self { child, socket };
+            let mut batch = Self {
+                child,
+                socket,
+                ids: ids.to_vec(),
+            };
             let mut ack = [0u8];
             batch
                 .socket
@@ -1534,8 +1539,11 @@ mod macos {
             // EOF also covers parent crashes. Bound the wait if WindowServer
             // got stuck partway through a configuration.
             let _ = self.socket.shutdown(std::net::Shutdown::Both);
-            for _ in 0..20 {
-                if matches!(self.child.try_wait(), Ok(Some(_))) {
+            for _ in 0..100 {
+                if let Ok(Some(status)) = self.child.try_wait() {
+                    if !status.success() {
+                        tracing::warn!(?status, "display owner exited abnormally");
+                    }
                     return;
                 }
                 std::thread::sleep(Duration::from_millis(25));
@@ -1601,19 +1609,44 @@ mod macos {
             vd.complete_configuration(&config, CGConfigureOption::ConfigureForAppOnly)
                 .map_err(|e| anyhow!("complete move: {e}"))?;
             std::thread::sleep(TX_SETTLE);
-            let config = vd
-                .begin_configuration()
-                .map_err(|e| anyhow!("begin disable: {e}"))?;
-            for id in active {
-                if CGDisplay::new(id).is_active() {
-                    enabler.set(config, id, false)?;
+            let set_enabled = |enabled: bool| -> Result<()> {
+                let config = vd
+                    .begin_configuration()
+                    .map_err(|e| anyhow!("begin enable={enabled}: {e}"))?;
+                for &id in &active {
+                    if !enabled && !CGDisplay::new(id).is_active() {
+                        continue;
+                    }
+                    if let Err(error) = enabler.set(config, id, enabled) {
+                        if enabled {
+                            eprintln!("re-enable panel {id}: {error}");
+                            continue;
+                        }
+                        let _ = vd.cancel_configuration(&config);
+                        return Err(error);
+                    }
                 }
+                vd.complete_configuration(&config, CGConfigureOption::ConfigureForAppOnly)
+                    .map_err(|e| anyhow!("complete enable={enabled}: {e}"))
+            };
+            set_enabled(false)?;
+            // A failed acknowledgement is also a disconnect. Don't strand
+            // panels if the parent timed out waiting for this transaction.
+            if channel.write_all(&[1]).is_ok() {
+                let _ = channel.read(&mut [0u8; 1]);
             }
-            vd.complete_configuration(&config, CGConfigureOption::ConfigureForAppOnly)
-                .map_err(|e| anyhow!("complete disable: {e}"))?;
+            std::thread::sleep(TX_SETTLE);
+            if let Err(error) = set_enabled(true) {
+                eprintln!("display restore: {error}, retrying");
+                super::wake_display();
+                std::thread::sleep(Duration::from_millis(500));
+                set_enabled(true)?;
+            }
+            std::thread::sleep(TX_SETTLE);
+        } else {
+            channel.write_all(&[1])?;
+            let _ = channel.read(&mut [0u8; 1]);
         }
-        channel.write_all(&[1])?;
-        let _ = channel.read(&mut [0u8; 1]);
         Ok(())
     }
 
@@ -1651,13 +1684,24 @@ mod macos {
                 }
                 std::thread::sleep(Duration::from_millis(100));
             }
-            panic!("panel {id} did not reach active={active}");
+            panic!(
+                "panel {id} did not reach active={active}, live={}, active={:?}, online={:?}",
+                panel.handle_id(),
+                CGDisplay::active_displays(),
+                online_displays()
+            );
         };
+        println!(
+            "waiting for stand-in {id} alongside virtual {}",
+            remote.display_id()
+        );
         wait(true);
-        for _ in 0..2 {
+        for cycle in 0..2 {
+            println!("starting detach cycle {cycle}");
             let owner = Batch::start(remote.display_id(), &[id]).unwrap();
             wait(false);
             assert!(CGDisplay::new(remote.display_id()).is_active());
+            println!("stand-in retired; releasing owner");
             drop(owner);
             wait(true);
             println!("panel {id} retired and returned after owner exit");
@@ -1732,13 +1776,20 @@ mod macos {
                 return;
             }
             // Unwind nested app-only configurations in reverse order.
+            let mut expected = Vec::new();
             while let Some(owner) = self.batches.pop() {
+                expected.extend_from_slice(&owner.ids);
                 drop(owner);
             }
             let vd = super::current_id(self.virtual_id);
             for poll in 0..30 {
                 if let Ok(ids) = CGDisplay::active_displays() {
-                    if ids.iter().any(|&id| id != vd) {
+                    let online = online_displays().unwrap_or_else(|_| expected.clone());
+                    if ids.iter().any(|&id| id != vd)
+                        && expected
+                            .iter()
+                            .all(|panel| !online.contains(panel) || ids.contains(panel))
+                    {
                         tracing::info!(?ids, "physical console restored after display owner exit");
                         return;
                     }
@@ -1748,7 +1799,10 @@ mod macos {
                 }
                 std::thread::sleep(Duration::from_millis(100));
             }
-            tracing::warn!("no physical panel active after detach owner exit");
+            tracing::warn!(
+                ?expected,
+                "physical console did not fully return after detach owner exit"
+            );
             DETACH_REENABLE_FAILED.store(true, std::sync::atomic::Ordering::SeqCst);
         }
     }
