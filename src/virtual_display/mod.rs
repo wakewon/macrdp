@@ -10,6 +10,8 @@
 //! module should touch that file.
 
 #[cfg(target_os = "macos")]
+pub(crate) mod owner;
+#[cfg(target_os = "macos")]
 mod private_api;
 #[cfg(target_os = "macos")]
 pub(crate) use private_api::request_lock;
@@ -742,7 +744,7 @@ mod macos {
     pub struct VirtualDisplay {
         // RAII: dropped last so the CG handle is released after we've
         // logged anything we want to log about it.
-        handle: Option<private_api::Handle>,
+        handle: Option<super::owner::Owner>,
         display_id: u32,
         refresh_hz: u32,
         /// The descriptor serial: the stable per-user one for the
@@ -884,7 +886,7 @@ mod macos {
                 )
             };
             let mut result = create();
-            for ms in [100, 250, 500] {
+            for ms in [100, 250, 500, 1000, 1500] {
                 if result.is_ok() {
                     break;
                 }
@@ -909,12 +911,10 @@ mod macos {
         ) -> Result<Self> {
             let ui_scale = if hidpi { ui_scale.max(1) } else { 1 };
             let (mode_w, mode_h) = (mode_points(width, ui_scale), mode_points(height, ui_scale));
-            let handle = private_api::create(
+            let handle = super::owner::Owner::start(
                 mode_w,
                 mode_h,
                 refresh_hz,
-                "macrdp",
-                hidpi,
                 hidpi,
                 {
                     let (pw, ph) = super::panel_basis(width, height);
@@ -1050,6 +1050,11 @@ mod macos {
             self.display_id
         }
 
+        pub(super) fn release_owner(&mut self) {
+            forget_scale(self.display_id);
+            drop(self.handle.take());
+        }
+
         pub fn handle_id(&self) -> u32 {
             self.handle.as_ref().map_or(0, |h| h.live_display_id())
         }
@@ -1057,6 +1062,9 @@ mod macos {
         /// Re-resolves the id WindowServer may have changed (seen across lock and display sleep).
         pub fn refresh_id(&mut self) -> Option<u32> {
             let live = self.handle_id();
+            if live == 0 {
+                return None;
+            }
             // Do not authorize capture from a cached display number alone.
             let online: Vec<_> = match online_displays() {
                 Ok(ids) => ids.into_iter().map(online_display).collect(),
@@ -1480,11 +1488,10 @@ mod macos {
     // ConfigureForAppOnly lives as long as the CGS connection. Each batch
     // has its own process so its view of the active list cannot go stale
     // in the server. Explicitly re-enable panels on EOF before closing the
-    // CGS connection. The server alone owns the virtual display.
+    // CGS connection. A separate owner holds the virtual display.
     struct Batch {
         child: std::process::Child,
         socket: std::os::unix::net::UnixStream,
-        ids: Vec<u32>,
     }
 
     impl Batch {
@@ -1517,11 +1524,7 @@ mod macos {
                 .stdin(Stdio::from(OwnedFd::from(peer)))
                 .stdout(Stdio::null())
                 .spawn()?;
-            let mut batch = Self {
-                child,
-                socket,
-                ids: ids.to_vec(),
-            };
+            let mut batch = Self { child, socket };
             let mut ack = [0u8];
             batch
                 .socket
@@ -1568,7 +1571,38 @@ mod macos {
         let ids = args
             .map(|arg| arg.parse::<u32>())
             .collect::<Result<Vec<_>, _>>()?;
-        if vd_id == 0 || ids.is_empty() || ids.contains(&vd_id) || ids.contains(&0) {
+        // A zero virtual id denotes a standalone repair after ALL app-only
+        // owners have exited. Only enable the exact panel we disabled.
+        if vd_id == 0 {
+            let [id, vendor, model, serial] = ids.as_slice() else {
+                return Err(anyhow!("invalid panel repair"));
+            };
+            let panel = Panel::read(*id);
+            if *id == 0
+                || panel.vendor != *vendor
+                || panel.model != *model
+                || panel.serial != *serial
+                || !panel.known()
+            {
+                return Err(anyhow!("panel identity changed"));
+            }
+            if !CGDisplay::new(*id).is_active() {
+                let enabler = private_api::DisplayEnabler::load()?;
+                let main = CGDisplay::main();
+                let config = main
+                    .begin_configuration()
+                    .map_err(|e| anyhow!("begin repair: {e}"))?;
+                if let Err(error) = enabler.set(config, *id, true) {
+                    let _ = main.cancel_configuration(&config);
+                    return Err(error);
+                }
+                main.complete_configuration(&config, CGConfigureOption::ConfigureForSession)
+                    .map_err(|e| anyhow!("complete repair: {e}"))?;
+            }
+            channel.write_all(&[1])?;
+            return Ok(());
+        }
+        if ids.is_empty() || ids.contains(&vd_id) || ids.contains(&0) {
             return Err(anyhow!("invalid physical display batch"));
         }
         let vd = CGDisplay::new(vd_id);
@@ -1706,13 +1740,68 @@ mod macos {
             wait(true);
             println!("panel {id} retired and returned after owner exit");
         }
+        // Reproduce a panel missing from BOTH the active and online lists.
+        // No other panel is touched, even when the runner has real outputs.
+        let saved = Panel::read(id);
+        let vd = CGDisplay::new(remote.display_id());
+        let config = vd.begin_configuration().unwrap();
+        private_api::DisplayEnabler::load()
+            .unwrap()
+            .set(config, id, false)
+            .unwrap();
+        vd.complete_configuration(&config, CGConfigureOption::ConfigureForSession)
+            .unwrap();
+        wait(false);
+        let guard = DetachedPrimary {
+            virtual_id: remote.display_id(),
+            batches: vec![],
+            pending: vec![],
+            expected: vec![saved],
+        };
+        drop(guard);
+        wait(true);
         drop(panel);
         drop(remote);
         let reconnect = VirtualDisplay::new(600, 1252, 60, false, 1).unwrap();
         assert!(CGDisplay::new(reconnect.display_id()).is_active());
     }
 
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    struct Panel {
+        id: u32,
+        vendor: u32,
+        model: u32,
+        serial: u32,
+    }
+    impl Panel {
+        fn read(id: u32) -> Self {
+            extern "C" {
+                fn CGDisplayModelNumber(id: u32) -> u32;
+            }
+            let identity = online_display(id).identity;
+            Self {
+                id,
+                vendor: identity.vendor,
+                serial: identity.serial,
+                model: unsafe { CGDisplayModelNumber(id) },
+            }
+        }
+        fn known(self) -> bool {
+            self.vendor != 0 && self.vendor != u32::MAX && self.model != u32::MAX
+        }
+        fn repair(self) -> Result<()> {
+            // Use a fresh CGS connection. Never combine a stale display
+            // with another panel in a single all-or-nothing transaction.
+            drop(Batch::start(
+                0,
+                &[self.id, self.vendor, self.model, self.serial],
+            )?);
+            Ok(())
+        }
+    }
+
     pub struct DetachedPrimary {
+        expected: Vec<Panel>,
         virtual_id: u32,
         batches: Vec<Batch>,
         pending: Vec<u32>,
@@ -1721,6 +1810,7 @@ mod macos {
     impl DetachedPrimary {
         pub fn install(virtual_id: u32) -> Result<Self> {
             let mut guard = Self {
+                expected: Vec::new(),
                 virtual_id,
                 batches: Vec::new(),
                 pending: Vec::new(),
@@ -1761,6 +1851,13 @@ mod macos {
                 }
                 crate::shield::show(&[id])?;
                 tracing::info!(virtual_id = id, ?next, "detaching newly active panels");
+                // Capture before attempting the transaction: a timeout can
+                // occur after the panel was disabled but before its ACK.
+                for panel in next.iter().copied().map(Panel::read) {
+                    if !self.expected.contains(&panel) {
+                        self.expected.push(panel);
+                    }
+                }
                 self.batches.push(Batch::start(id, &next)?);
                 self.pending.extend(next);
             }
@@ -1772,37 +1869,61 @@ mod macos {
 
     impl Drop for DetachedPrimary {
         fn drop(&mut self) {
-            if self.batches.is_empty() {
+            if self.expected.is_empty() {
                 return;
             }
-            // Unwind nested app-only configurations in reverse order.
-            let mut expected = Vec::new();
             while let Some(owner) = self.batches.pop() {
-                expected.extend_from_slice(&owner.ids);
                 drop(owner);
             }
             let vd = super::current_id(self.virtual_id);
-            for poll in 0..30 {
+            let mut stable = 0;
+            let mut console = false;
+            for poll in 0..35 {
                 if let Ok(ids) = CGDisplay::active_displays() {
-                    let online = online_displays().unwrap_or_else(|_| expected.clone());
-                    if ids.iter().any(|&id| id != vd)
-                        && expected
-                            .iter()
-                            .all(|panel| !online.contains(panel) || ids.contains(panel))
-                    {
-                        tracing::info!(?ids, "physical console restored after display owner exit");
-                        return;
+                    console = ids.iter().any(|&id| id != vd);
+                    let missing: Vec<_> = self
+                        .expected
+                        .iter()
+                        .copied()
+                        .filter(|p| !ids.contains(&p.id))
+                        .collect();
+                    if console && missing.is_empty() {
+                        stable += 1;
+                        if stable >= 3 {
+                            tracing::info!(?ids, "all detached panels restored");
+                            return;
+                        }
+                    } else {
+                        stable = 0;
+                        if poll == 4 {
+                            super::wake_display();
+                        }
+                        if poll == 6 || poll == 20 {
+                            for panel in missing {
+                                if panel.known() && Panel::read(panel.id) == panel {
+                                    tracing::warn!(
+                                        id = panel.id,
+                                        "repairing missing detached panel"
+                                    );
+                                    if let Err(error) = panel.repair() {
+                                        tracing::warn!(%error,id=panel.id,"panel repair failed");
+                                    }
+                                }
+                            }
+                        }
                     }
-                }
-                if poll == 4 {
-                    super::wake_display();
                 }
                 std::thread::sleep(Duration::from_millis(100));
             }
-            tracing::warn!(
-                ?expected,
-                "physical console did not fully return after detach owner exit"
-            );
+            tracing::warn!(expected=?self.expected,active=?CGDisplay::active_displays(),"physical console did not fully return after detach owner exit");
+            // A physically unplugged monitor should not restart the server.
+            if console
+                && !self.expected.iter().any(|p| {
+                    p.known() && Panel::read(p.id) == *p && !CGDisplay::new(p.id).is_active()
+                })
+            {
+                return;
+            }
             DETACH_REENABLE_FAILED.store(true, std::sync::atomic::Ordering::SeqCst);
         }
     }

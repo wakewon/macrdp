@@ -1219,6 +1219,25 @@ impl RdpServerDisplay for CaptureDisplay {
 
         let requested = cap_client_size(DesktopSize { width, height }, self.max_client_size);
         let (cur_w, cur_h) = self.desktop_size.get();
+        // Mobile Confirm Active rounds to even pixels, but Display Control
+        // can immediately echo the odd size. Re-activating for this difference
+        // can oscillate forever, including while loginwindow is starting.
+        let requested = if self.session_tracker.is_some()
+            && !self.multi_monitor
+            && requested.width.abs_diff(cur_w) <= 1
+            && requested.height.abs_diff(cur_h) <= 1
+        {
+            if !scale_changed {
+                self.pending_resize.clear();
+                return;
+            }
+            DesktopSize {
+                width: cur_w,
+                height: cur_h,
+            }
+        } else {
+            requested
+        };
         let Some(adopted) = adopt_client_size(resizable, (cur_w, cur_h), requested) else {
             // Size unchanged (or outside the protocol-legal band): only a
             // scale change still needs a re-mode, at the current size.
@@ -3231,6 +3250,7 @@ pub(crate) mod macos {
                 let id = if let Some(session) = &self.session_display {
                     let vd = session.upgrade().context("virtual session ended")?;
                     let live = vd.lock().unwrap_or_else(|e| e.into_inner()).handle_id();
+                    anyhow::ensure!(live != 0, "virtual display owner unavailable");
                     let online: Vec<_> = displays
                         .iter()
                         .map(|d| crate::virtual_display::online_display(d.display_id()))
@@ -4564,6 +4584,27 @@ mod tests {
 
         assert_eq!((size.width, size.height), (3456, 2168));
         assert_eq!(display.pending_resize.take_settled(Duration::ZERO), None);
+    }
+
+    #[tokio::test]
+    async fn mobile_rounding_does_not_trigger_a_reactivation() {
+        use ironrdp_displaycontrol::pdu::DisplayControlMonitorLayout;
+        let mut display = test_display(1200, 590);
+        display.session_tracker = Some(SessionTracker::default());
+        for height in [591, 590, 591] {
+            display.request_layout(
+                DisplayControlMonitorLayout::new_single_primary_monitor(1200, height, None, None)
+                    .unwrap(),
+            );
+            assert_eq!(display.pending_resize.take_settled(Duration::ZERO), None);
+        }
+        display.request_layout(
+            DisplayControlMonitorLayout::new_single_primary_monitor(600, 1252, None, None).unwrap(),
+        );
+        assert_eq!(
+            display.pending_resize.take_settled(Duration::ZERO),
+            Some((600, 1252))
+        );
     }
 
     #[tokio::test]

@@ -166,12 +166,25 @@ impl Drop for AttachedDisplays {
         }
         tracing::info!(display_id = self.id(), "releasing session virtual display");
         #[cfg(target_os = "macos")]
-        super::macos::forget_scale(
-            self.primary
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .display_id(),
-        );
+        {
+            // Explicitly retire the owner even if a capture callback still
+            // holds an Arc. Wait for removal before allowing the next client.
+            let mut display = self.primary.lock().unwrap_or_else(|e| e.into_inner());
+            let id = super::current_id(display.display_id());
+            display.release_owner();
+            for _ in 0..30 {
+                if !super::online_display_ids().contains(&id) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            if super::online_display_ids().contains(&id) {
+                tracing::warn!(
+                    display_id = id,
+                    "virtual display still listed after owner exit"
+                );
+            }
+        }
         #[cfg(target_os = "macos")]
         super::ID_REMAP
             .lock()
@@ -228,7 +241,13 @@ mod tests {
         let start = profiles();
         let target = DisplayTarget::default();
         let mut observed = std::collections::BTreeSet::new();
-        for (w, h) in [(1280, 720), (1440, 900), (1920, 1080)] {
+        for (w, h) in [
+            (1200, 590),
+            (600, 1252),
+            (1280, 720),
+            (1440, 900),
+            (1920, 1080),
+        ] {
             let displays = AttachedDisplays::attach(
                 (w, h),
                 false,
@@ -268,7 +287,9 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(200));
                 observed.extend(profiles().difference(&start).cloned());
             }
+            let retained = displays.primary.clone();
             drop(displays);
+            assert_eq!(retained.lock().unwrap().handle_id(), 0);
             assert_eq!(target.id(), None);
             for _ in 0..40 {
                 if screens() == original
