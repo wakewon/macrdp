@@ -3366,11 +3366,13 @@ async fn async_main() -> Result<()> {
     }
 
     #[cfg(target_os = "macos")]
+    let permission_activity = permissions::ActivityHook::default();
+    #[cfg(target_os = "macos")]
     {
         if !args.allow_sleep {
             let _ = prevent_sleep(if headless { "-ims" } else { "-dimsu" });
         }
-        permissions::start();
+        permissions::start(session_tracker.clone(), permission_activity.clone());
     }
     #[cfg(not(target_os = "macos"))]
     tracing::warn!("Built for a non-macOS target — capture is a static-rectangle stub.");
@@ -3844,6 +3846,8 @@ async fn async_main() -> Result<()> {
     hooks.extend(auth_guard::AuthGuardHandler::from_env(
         args.bind.ip().is_loopback(),
     ));
+    #[cfg(target_os = "macos")]
+    hooks.push(Box::new(permission_activity));
     hooks.push(Box::new(conn_hooks::FingerprintLogHook));
     // --relay-socket: refused relayed logons are capped across all addresses.
     let relay_limit = relay_limit::RelayLimit::from_env();
