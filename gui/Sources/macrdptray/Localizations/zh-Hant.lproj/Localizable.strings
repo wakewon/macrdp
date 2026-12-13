@@ -304,7 +304,11 @@
 "CPU" = "CPU";
 "Automatic restart is unavailable. Restart the server manually after granting both permissions." = "無法自動重新啟動。授予兩項權限後，請手動重新啟動伺服器。";
 "The display follows the client's size. Resolution is the fallback when resizing is disabled or the client supplies no size. Plain sessions remove the display on disconnect." = "虛擬顯示器跟隨用戶端尺寸。關閉調整或用戶端未提供尺寸時使用設定的解析度。一般模式中斷後移除虛擬顯示器。";
-"After 2.5 s the Mac becomes usable without locking. The virtual display stays attached. Returning windows can expose them locally." = "中斷 2.5 秒後本機可直接操作，虛擬顯示器仍會保留。移回的視窗可能在本機顯示。";
+"Disconnect Virtual Display" = "中斷虛擬顯示器連線";
+"Remaining windows may appear on the Mac." = "虛擬顯示器上的視窗可能會在本機顯示。";
+"Could not disconnect the virtual display" = "無法中斷虛擬顯示器連線";
+"It may already have been removed or reused. Reopen the menu to check." = "虛擬顯示器可能已移除或正在使用。請重新開啟選單查看。";
+"After 2.5 s the Mac becomes usable without locking. Returning windows may expose them locally. Blank removes an empty display after returning windows. You can disconnect a retained display from the menu." = "中斷 2.5 秒後，本機無需解鎖即可操作。移回的視窗可能在本機顯示。黑畫面模式會在移回視窗並確認虛擬顯示器為空後移除它。也可從選單中斷保留的虛擬顯示器連線。";
 "Only one client controls the Mac. Connecting or taking over does not trigger a lock. Automatic unlock only enters a password if the Mac is locked." = "同時僅允許一個用戶端控制 Mac。連線或接管不會觸發鎖定。自動解鎖僅在 Mac 已鎖定時輸入密碼。";
 "Return windows to the Mac on disconnect" = "中斷時將視窗移回 Mac";
 "The virtual display is removed after a confirmed lock (about 25 s by default). If locking fails, it stays attached and the Mac may be unlocked." = "確認鎖定後移除虛擬顯示器（預設約 25 秒）。鎖定失敗時保留虛擬顯示器，本機可能未鎖定。";

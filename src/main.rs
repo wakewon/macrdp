@@ -44,6 +44,7 @@ mod main_display;
 mod monitor_layout;
 mod multi_monitor;
 mod multitransport;
+mod parked_display;
 #[cfg(any(target_os = "macos", test))]
 mod permissions;
 mod privacy;
@@ -445,7 +446,8 @@ struct Args {
     /// Lock on disconnect in hiding modes after 2.5 s plus
     /// LOCK_ON_DISCONNECT_DELAY_MS (default 22500). Reconnects and
     /// takeovers keep the existing lock state. Without confirmation
-    /// the virtual display stays attached when local screens return.
+    /// the virtual display normally stays attached when local screens return.
+    /// Blank can release an empty display after explicit window return.
     #[arg(long)]
     lock_on_disconnect: bool,
 
@@ -1732,7 +1734,7 @@ fn make_tls_acceptor(
 }
 
 impl Args {
-    /// Window gathering is independent of the lifetime of the display.
+    /// Detach forces gathering on connect only.
     fn follow_windows(&self) -> bool {
         self.virtual_display && (self.detach_primary || self.restore_windows_on_disconnect)
     }
@@ -2261,8 +2263,23 @@ fn spawn_primary_overlay_watcher(
         let mut main = None;
         let mut failures = 0;
         let mut disconnected = None;
+        let mut offer: Option<parked_display::Offer> = None;
         loop {
-            if (connected || disconnected.is_some()) && tracker.privacy.is_some() {
+            if let Some(idle) = &offer {
+                tokio::select! {
+                    _ = tracker.notify.notified() => {},
+                    _ = idle.requested() => {
+                        // Serialize with setup, including the interval before a
+                        // resumed capture increments the connection count.
+                        let active = tracker.displays.lock().await;
+                        if active.is_none() && tracker.count.load(Ordering::SeqCst) == 0 {
+                            drop(tracker.parked.lock().unwrap().take());
+                        }
+                        offer = None;
+                        continue;
+                    }
+                }
+            } else if (connected || disconnected.is_some()) && tracker.privacy.is_some() {
                 tokio::select! {
                     _ = tracker.notify.notified() => {},
                     _ = tokio::time::sleep(Duration::from_millis(350)) => {},
@@ -2274,6 +2291,7 @@ fn spawn_primary_overlay_watcher(
             let Some(session) = displays.as_ref() else {
                 continue;
             };
+            offer = None;
             if tracker.count.load(Ordering::SeqCst) == 0 {
                 if let Some(privacy) = &tracker.privacy {
                     let since = disconnected.get_or_insert_with(std::time::Instant::now);
@@ -2296,6 +2314,7 @@ fn spawn_primary_overlay_watcher(
                 }
                 let physical = session.physical_main;
                 let mut restore = tracker.follow_windows;
+                let mut retained = None;
                 if let Some(privacy) = &tracker.privacy {
                     let normal = tracker.resumable.load(Ordering::SeqCst) && !tracker.is_aborted();
                     privacy
@@ -2310,8 +2329,7 @@ fn spawn_primary_overlay_watcher(
                                     && outcome == privacy::Return::Keep;
                                 if let Some(mut parked) = displays.take() {
                                     parked.park();
-                                    *tracker.parked.lock().unwrap() = Some(parked);
-                                    info!("virtual display retained with local panels restored");
+                                    retained = Some(parked);
                                 }
                             }
                         })
@@ -2323,7 +2341,23 @@ fn spawn_primary_overlay_watcher(
                     drop(main.take());
                     drop(displays.take());
                 }
-                if connected && restore {
+                if let Some(parked) = retained {
+                    let blank = tracker.privacy.as_ref().is_some_and(|p| !p.detach);
+                    if parked_display::keep(connected && restore, blank, || {
+                        #[cfg(target_os = "macos")]
+                        {
+                            input::return_windows(physical, &parked)
+                        }
+                        #[cfg(not(target_os = "macos"))]
+                        {
+                            false
+                        }
+                    }) {
+                        *tracker.parked.lock().unwrap() = Some(parked);
+                        offer = parked_display::Offer::publish();
+                        info!("virtual display retained with local panels restored");
+                    }
+                } else if connected && restore {
                     restore_gather_windows(physical);
                 }
                 tracker.resumable.store(false, Ordering::SeqCst);

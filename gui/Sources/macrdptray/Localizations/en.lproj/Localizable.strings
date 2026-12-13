@@ -304,7 +304,11 @@
 "CPU" = "CPU";
 "Automatic restart is unavailable. Restart the server manually after granting both permissions." = "Automatic restart is unavailable. Restart the server manually after granting both permissions.";
 "The display follows the client's size. Resolution is the fallback when resizing is disabled or the client supplies no size. Plain sessions remove the display on disconnect." = "The display follows the client's size. Resolution is the fallback when resizing is disabled or the client supplies no size. Plain sessions remove the display on disconnect.";
-"After 2.5 s the Mac becomes usable without locking. The virtual display stays attached. Returning windows can expose them locally." = "After 2.5 s the Mac becomes usable without locking. The virtual display stays attached. Returning windows can expose them locally.";
+"Disconnect Virtual Display" = "Disconnect Virtual Display";
+"Remaining windows may appear on the Mac." = "Remaining windows may appear on the Mac.";
+"Could not disconnect the virtual display" = "Could not disconnect the virtual display";
+"It may already have been removed or reused. Reopen the menu to check." = "It may already have been removed or reused. Reopen the menu to check.";
+"After 2.5 s the Mac becomes usable without locking. Returning windows may expose them locally. Blank removes an empty display after returning windows. You can disconnect a retained display from the menu." = "After 2.5 s the Mac becomes usable without locking. Returning windows may expose them locally. Blank removes an empty display after returning windows. You can disconnect a retained display from the menu.";
 "Only one client controls the Mac. Connecting or taking over does not trigger a lock. Automatic unlock only enters a password if the Mac is locked." = "Only one client controls the Mac. Connecting or taking over does not trigger a lock. Automatic unlock only enters a password if the Mac is locked.";
 "Return windows to the Mac on disconnect" = "Return windows to the Mac on disconnect";
 "The virtual display is removed after a confirmed lock (about 25 s by default). If locking fails, it stays attached and the Mac may be unlocked." = "The virtual display is removed after a confirmed lock (about 25 s by default). If locking fails, it stays attached and the Mac may be unlocked.";

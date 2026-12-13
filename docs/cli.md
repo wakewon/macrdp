@@ -220,6 +220,7 @@ MACRDP_MODS_RESYNC_IDLE_MS=10000  # env-only: after this many ms with no input,
                           #   This does not restore individual window positions.
                           #   Detach implies gathering only on connect.
                           #   Returning windows to an unlocked Mac is opt-in.
+                          #   Blank then releases a verified empty display.
                           #   macOS can move windows even without this flag.
                           #   Reuses the Ctrl+Alt+G gather machinery. Config:
                           #   RESTORE_WINDOWS_ON_DISCONNECT. macOS-only.
