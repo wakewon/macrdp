@@ -9,11 +9,14 @@ use std::time::{Duration, Instant};
 pub struct Privacy {
     pub detach: bool,
     pub capture: bool,
+    skip_disconnect_lock: bool,
     pub captured: Arc<Mutex<Option<CapturedPrimary>>>,
     pub shielded: Arc<Mutex<Option<ShieldedPrimary>>>,
     detached: Mutex<Option<DetachedPrimary>>,
     #[cfg(target_os = "macos")]
     input: Mutex<Option<local_input::Filter>>,
+    #[cfg(target_os = "macos")]
+    helper: Mutex<Option<crate::shield::Session>>,
     #[cfg(target_os = "macos")]
     excluded: Mutex<u32>,
     awake: Mutex<Option<std::process::Child>>,
@@ -25,6 +28,7 @@ impl Privacy {
     pub fn new(
         detach: bool,
         capture: bool,
+        skip_disconnect_lock: bool,
         captured: Arc<Mutex<Option<CapturedPrimary>>>,
         shielded: Arc<Mutex<Option<ShieldedPrimary>>>,
         prevent_sleep: bool,
@@ -32,6 +36,7 @@ impl Privacy {
         Self {
             detach,
             capture,
+            skip_disconnect_lock,
             captured,
             shielded,
             prevent_sleep,
@@ -48,7 +53,7 @@ impl Privacy {
             if self.prevent_sleep {
                 *self.awake.lock().unwrap() = crate::prevent_sleep("-d");
             }
-            crate::shield::show(&[id])?;
+            *self.helper.lock().unwrap() = Some(crate::shield::Session::start(id)?);
             *self.excluded.lock().unwrap() = id;
         }
         if self.detach {
@@ -114,12 +119,20 @@ impl Privacy {
         Ok(false)
     }
 
-    pub fn finish(&self, release: impl FnOnce()) {
+    fn requires_lock(&self, normal_disconnect: bool) -> bool {
+        !(self.detach && self.skip_disconnect_lock && normal_disconnect)
+    }
+
+    pub fn finish(&self, normal_disconnect: bool, release: impl FnOnce()) {
         // CGDisplayCapture prevents loginwindow from locking. The helper
         // already covers the physical panels underneath the capture.
         drop(self.captured.lock().unwrap().take());
-        #[cfg(target_os = "macos")]
-        wait_for_lock();
+        let lock = || {
+            if self.requires_lock(normal_disconnect) {
+                wait_for_lock();
+            }
+        };
+        lock();
         // Preserve the capture-mode dwell. Detach no longer needs it.
         if let Some(t) = self.changed.lock().unwrap().take() {
             std::thread::sleep(Duration::from_secs(3).saturating_sub(t.elapsed()));
@@ -128,7 +141,7 @@ impl Privacy {
             self.detached.lock().unwrap().take(),
             self.shielded.lock().unwrap().take(),
         );
-        release_locked(physical, wait_for_lock, release);
+        release_locked(physical, lock, release);
         // Keep the display assertion through physical recovery. Sleeping
         // between enable and layout restoration caused CGError 1014.
         if let Some(mut child) = self.awake.lock().unwrap().take() {
@@ -138,7 +151,9 @@ impl Privacy {
 
         #[cfg(target_os = "macos")]
         {
-            let _ = crate::shield::hide();
+            // A fresh helper is installed on every new desktop. Shutdown
+            // even if AppKit never acknowledged the last layout change.
+            drop(self.helper.lock().unwrap().take());
             drop(self.input.lock().unwrap().take());
         }
     }
@@ -194,6 +209,20 @@ mod local_input;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_normal_detach_can_opt_out_of_lock() {
+        let mut policy = Privacy {
+            detach: true,
+            ..Privacy::default()
+        };
+        assert!(policy.requires_lock(true));
+        policy.skip_disconnect_lock = true;
+        assert!(!policy.requires_lock(true));
+        assert!(policy.requires_lock(false));
+        policy.detach = false;
+        assert!(policy.requires_lock(true));
+    }
     #[test]
     fn installed_guard_survives_until_lock_and_drops_before_virtual_display() {
         use std::cell::RefCell;

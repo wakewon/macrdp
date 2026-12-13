@@ -2,6 +2,17 @@ import XCTest
 @testable import macrdptray
 
 final class LanguageTests: XCTestCase {
+    func testDetachSettingsSurviveNormalization() {
+        let settings = SettingsModel(controller: AppController(), sample: ["VIRTUAL_DISPLAY": "1", "PRIMARY_MODE": "none"])
+        settings.setPrimaryMode("detach")
+        XCTAssertTrue(settings.bool("LOCK_ON_DISCONNECT"))
+        settings.setBool("LOCK_ON_DISCONNECT", false)
+        settings.setBool("AUTO_UNLOCK", true)
+        settings.setResolution("1280x720")
+        XCTAssertFalse(settings.bool("LOCK_ON_DISCONNECT"))
+        XCTAssertTrue(settings.bool("AUTO_UNLOCK"))
+    }
+
     func testSystemLanguageHonorsPreferredOrderScriptAndRegion() {
         for (tags, choice): ([String], Language) in [
             (["fr-FR", "zh_HK", "en"], .traditional), (["zh-TW"], .traditional),

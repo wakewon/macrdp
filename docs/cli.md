@@ -229,17 +229,19 @@ MACRDP_MODS_RESYNC_IDLE_MS=10000  # env-only: after this many ms with no input,
                           #   when macrdp releases the virtual display.
                           #   Reuses the Ctrl+Alt+G gather machinery. Config:
                           #   RESTORE_WINDOWS_ON_DISCONNECT. macOS-only.
---detach-primary          # With --virtual-display, lock before wake and require
-                          #   manual unlock on each new connection. Disable
+--detach-primary          # With --virtual-display, lock before wake. Unlock
+                          #   manually or opt into --auto-unlock. Disable
                           #   arriving physical panels for the session lifetime.
                           #   Test password input remotely before leaving the Mac.
---lock-on-disconnect      # Compatibility flag. Detach, capture and shield always
+--lock-on-disconnect      # Default for detach, capture and shield. These modes
                           #   lock before returning the desktop to local use.
                           #   Takeover and reconnect wait for teardown. A resize
                           #   within a session does not trigger a lock. Legacy
                           #   LOCK_ON_DISCONNECT_DELAY_MS is ignored. The server
                           #   keeps protection in place if it cannot verify lock.
                           #   Plain sharing does not lock. See known-quirks.md.
+--no-lock-on-disconnect   # Detach only (LOCK_ON_DISCONNECT=0). May expose the
+                          #   desktop locally after a normal disconnect.
 --auto-unlock             # EXPERIMENTAL, opt-in (default OFF; config AUTO_UNLOCK=1).
                           #   When an RDP client reconnects while the local screen
                           #   happens to be locked — for ANY reason, not just a lock

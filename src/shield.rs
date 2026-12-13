@@ -42,13 +42,51 @@ use std::time::Duration;
 
 const WRITE_TIMEOUT: Duration = Duration::from_millis(250);
 /// Bounded so a wedged helper cannot hang the caller (which is a tokio worker).
-const READ_TIMEOUT: Duration = Duration::from_millis(1000);
+const READ_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// macrdp's end of the socket pair whose other end is the helper's stdin.
 static STREAM: Mutex<Option<UnixStream>> = Mutex::new(None);
 
-/// Hand over macrdp's end of the helper's socket pair. Called once, right after
-/// the helper is spawned.
+/// The display gate serializes sessions. Never reuse a socket after a
+/// timeout or let an old helper outlive its session.
+#[cfg(target_os = "macos")]
+pub struct Session(std::process::Child);
+
+#[cfg(target_os = "macos")]
+impl Session {
+    pub fn start(id: u32) -> Result<Self> {
+        // A lock transition may briefly stall AppKit. Retry once with
+        // an entirely new channel before admitting any viewer or input.
+        let start = || -> Result<Self> {
+            let helper = Self(crate::spawn_shield_helper()?);
+            show(&[id])?;
+            Ok(helper)
+        };
+        start().or_else(|error| {
+            tracing::warn!(%error,"shield startup failed; retrying with a fresh helper");
+            start()
+        })
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for Session {
+    fn drop(&mut self) {
+        // EOF removes all windows, including after a failed HIDE. Bound
+        // shutdown in case the helper is blocked on its AppKit thread.
+        drop(STREAM.lock().unwrap_or_else(|e| e.into_inner()).take());
+        for _ in 0..20 {
+            if matches!(self.0.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Hand over macrdp's end of the helper's socket pair for this session.
 pub fn set_stream(stream: UnixStream) {
     stream.set_write_timeout(Some(WRITE_TIMEOUT)).ok();
     stream.set_read_timeout(Some(READ_TIMEOUT)).ok();
@@ -188,7 +226,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_request_drops_the_stream() {
+    fn a_timed_out_hide_does_not_poison_the_next_session() {
         // The helper never answers: the request times out, and the stream is
         // dropped so a late reply can't answer the next request.
         let (ours, helper) = UnixStream::pair().unwrap();
@@ -204,6 +242,17 @@ mod tests {
             "and later requests fail fast"
         );
         drop(helper);
+        let (next, mut fresh) = UnixStream::pair().unwrap();
+        set_stream(next);
+        let worker = std::thread::spawn(move || {
+            let mut request = [0u8; 7];
+            fresh.read_exact(&mut request).unwrap();
+            assert_eq!(request.to_vec(), encode_show(&[46]));
+            fresh.write_all(&[0, 0, 2]).unwrap();
+        });
+        assert_eq!(show(&[46]).unwrap(), 2);
+        worker.join().unwrap();
+        drop(STREAM.lock().unwrap().take());
     }
 
     #[test]

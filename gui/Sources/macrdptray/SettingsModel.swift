@@ -128,10 +128,10 @@ final class SettingsModel: ObservableObject {
         }
         if primaryMode == "none" {
             if draft["LOCK_ON_DISCONNECT"] == "1" { draft["LOCK_ON_DISCONNECT"] = "0" }
-        } else {
+        } else if primaryMode != "detach" || draft["LOCK_ON_DISCONNECT"] != "0" {
             draft["LOCK_ON_DISCONNECT"] = "1"
         }
-        if primaryMode == "none" || primaryMode == "detach" {
+        if primaryMode == "none" {
             if draft["AUTO_UNLOCK"] == "1" { draft["AUTO_UNLOCK"] = "0" }
         }
         // Multi-monitor only where the server accepts it: it refuses to start
@@ -186,6 +186,7 @@ final class SettingsModel: ObservableObject {
     /// Choosing a mode makes `PRIMARY_MODE` authoritative and retires the legacy
     /// `CAPTURE_PRIMARY` boolean, so the server never sees a conflicting pair.
     func setPrimaryMode(_ mode: String) {
+        if mode == "detach" && primaryMode != mode { draft["LOCK_ON_DISCONNECT"] = "1" }
         draft["PRIMARY_MODE"] = mode
         if mode != "none" { draft["VIRTUAL_DISPLAY"] = "1" }
         if draft["CAPTURE_PRIMARY"] == "1" { draft["CAPTURE_PRIMARY"] = "0" }

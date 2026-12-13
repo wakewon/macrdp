@@ -444,12 +444,18 @@ struct Args {
     #[arg(long)]
     main_display_while_connected: bool,
 
-    /// Compatibility flag. Headless sessions now always lock before
-    /// returning the Mac to local use, including during a takeover.
+    /// Lock before returning the desktop to local use (headless default).
     #[arg(long)]
     lock_on_disconnect: bool,
 
-    /// Ignored in detach mode, which always requires manual unlock.
+    /// Leave the desktop accessible locally after a normal detach disconnect.
+    #[arg(
+        long,
+        requires = "detach_primary",
+        conflicts_with = "lock_on_disconnect"
+    )]
+    no_lock_on_disconnect: bool,
+
     /// EXPERIMENTAL, opt-in. Type the account password into the lock screen
     /// when an RDP client connects while the local session is locked — any
     /// lock, any cause (a --lock-on-disconnect lock, one set manually, or
@@ -1068,21 +1074,18 @@ fn helper_candidates(exe: &std::path::Path, name: &str) -> Vec<std::path::PathBu
     out
 }
 
-/// Spawn the shield helper. Unlike the HUD helper (cosmetic, so a miss is a
-/// warning), this one is **required** for `--shield-primary`: without it there is
-/// nothing to blank the panel with, so a miss is a hard error and the server
-/// refuses to start rather than running a "headless" session over a fully visible
-/// desktop.
+/// Validate the installation at startup but give each session its own
+/// helper. A stale HIDE acknowledgement must not poison future connects.
+#[cfg(target_os = "macos")]
+fn shield_path() -> Result<std::path::PathBuf> {
+    locate_shield_helper().context(
+        "headless modes require macrdpshield; check the app bundle or MACRDP_SHIELD_HELPER",
+    )
+}
+
 #[cfg(target_os = "macos")]
 fn spawn_shield_helper() -> Result<std::process::Child> {
-    let path = locate_shield_helper().ok_or_else(|| {
-        anyhow!(
-            "--shield-primary needs the macrdpshield helper, which was not found. \
-             Set MACRDP_SHIELD_HELPER, or build it with gui/make-shield-helper.sh. \
-             Refusing to start: without the helper the physical display would stay \
-             fully visible while the session claims to be headless."
-        )
-    })?;
+    let path = shield_path()?;
     // The helper's only channel is its stdin: one end of a socket pair whose
     // other end shield.rs keeps. Nothing listens on a port.
     let (ours, theirs) = std::os::unix::net::UnixStream::pair()
@@ -2216,7 +2219,7 @@ fn spawn_primary_overlay_watcher(
                         AUTO_UNLOCK_SUBMISSIONS.store(0, Ordering::SeqCst);
                         AUTO_UNLOCK_GAVE_UP.store(false, Ordering::SeqCst);
                     }
-                    privacy.finish(release);
+                    privacy.finish(connected && !tracker.is_aborted(), release);
                 } else {
                     if make_main && main.is_none() {
                         main_display::restore();
@@ -2281,6 +2284,16 @@ fn spawn_primary_overlay_watcher(
                 // Serialize password entry with teardown. An old background
                 // worker must never unlock a newly locked desktop.
                 if let Some(password) = &auto_unlock {
+                    if tracker.is_aborted()
+                        || !matches!(
+                            tracker.privacy.as_ref().map(|p| p.reconcile()),
+                            Some(Ok(false))
+                        )
+                        || tracker.count.load(Ordering::SeqCst) == 0
+                    {
+                        warn!("skipping automatic unlock without a stable protected session");
+                        continue;
+                    }
                     let label = "headless";
                     use std::sync::atomic::Ordering as AtomicOrdering;
                     match attempt_auto_unlock(password.as_str()) {
@@ -2567,6 +2580,8 @@ fn args_from_config(path: &Path) -> Result<Args> {
     }
     if on("LOCK_ON_DISCONNECT", false) {
         argv.push("--lock-on-disconnect".into());
+    } else if get("PRIMARY_MODE", "none") == "detach" && get("LOCK_ON_DISCONNECT", "1") == "0" {
+        argv.push("--no-lock-on-disconnect".into());
     }
     if on("AUTO_UNLOCK", false) {
         argv.push("--auto-unlock".into());
@@ -3105,8 +3120,8 @@ async fn async_main() -> Result<()> {
         );
     }
     let headless = args.detach_primary || args.capture_primary || args.shield_primary;
-    if args.detach_primary && args.auto_unlock {
-        warn!("detach requires manual unlock; ignoring --auto-unlock");
+    if args.no_lock_on_disconnect {
+        warn!("detach will return the desktop to local use without locking on disconnect");
     }
     let mut session_tracker = capture::SessionTracker::default();
     // Shared slots so the signal handler and the session-transition
@@ -3127,6 +3142,7 @@ async fn async_main() -> Result<()> {
         session_tracker.privacy = Some(Arc::new(privacy::Privacy::new(
             args.detach_primary,
             args.capture_primary,
+            args.no_lock_on_disconnect,
             captured_primary.clone(),
             shielded_primary.clone(),
             !args.allow_sleep,
@@ -3141,7 +3157,7 @@ async fn async_main() -> Result<()> {
             let mut slot = cleanup_tracker.displays.lock().await;
             cleanup_tracker.target.clear();
             if slot.is_some() {
-                privacy.finish(|| drop(slot.take()));
+                privacy.finish(false, || drop(slot.take()));
             }
         }
         if let Some(ovr) = cleanup_primary
@@ -3311,7 +3327,7 @@ async fn async_main() -> Result<()> {
         Some(VdHidpiArg::Auto) => virtual_display::HidpiPolicy::Auto(client_scale_factor.clone()),
     };
     if args.virtual_display {
-        let auto_unlock = headless && !args.detach_primary && args.auto_unlock && !args.skip_auth;
+        let auto_unlock = headless && args.auto_unlock && !args.skip_auth;
         spawn_primary_overlay_watcher(
             session_tracker.clone(),
             args.main_display_while_connected,
@@ -3490,16 +3506,10 @@ async fn async_main() -> Result<()> {
     // App-switcher HUD overlay helper (macOS-only). Tell it which display to
     // center on (the captured one) and spawn it; it idles until a Cmd+Tab. Held
     // for the process lifetime; the helper also self-exits if we die.
-    // Shield helper (macOS-only). Spawned eagerly at startup rather than lazily
-    // on first connect, so a missing/broken helper is a loud startup failure
-    // instead of a silently-visible desktop at the moment a client arrives.
-    // Held for the process lifetime; it also self-exits if we die.
     #[cfg(target_os = "macos")]
-    let _shield_helper = if headless {
-        Some(spawn_shield_helper()?)
-    } else {
-        None
-    };
+    if headless {
+        shield_path()?;
+    }
 
     #[cfg(target_os = "macos")]
     let _hud_helper = if args.app_switcher_hud {
@@ -4256,6 +4266,17 @@ mod config_tests {
         ));
         fs::write(&path, body).unwrap();
         path
+    }
+
+    #[test]
+    fn detach_lock_defaults_on_and_unlock_is_independent() {
+        for (value, disabled) in [("", false), ("1", false), ("0", true), ("invalid", false)] {
+            let path = write_temp("detach_lock", &format!("VIRTUAL_DISPLAY=1\nPRIMARY_MODE=detach\nLOCK_ON_DISCONNECT={value}\nAUTO_UNLOCK=1\n"));
+            let args = args_from_config(&path).unwrap();
+            fs::remove_file(&path).ok();
+            assert_eq!(args.no_lock_on_disconnect, disabled);
+            assert!(args.auto_unlock);
+        }
     }
 
     #[test]

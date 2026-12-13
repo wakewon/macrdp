@@ -146,10 +146,10 @@ enum SettingsStrings {
             "需要先在上方选择断开屏幕或黑屏。",
             "請先在上方選擇中斷螢幕或黑畫面。",
             "上で切り離しまたは黒画面を選択してください。"),
-        "Detach requires manual unlock for every new connection. Test remote password entry before leaving the Mac unattended.": Translation(
-            "断开物理屏幕模式下，每次新连接都需要手动解锁。离开 Mac 前，请先测试能否远程输入密码。",
-            "中斷實體螢幕模式下，每次新連線都需要手動解鎖。離開 Mac 前，請先測試能否遠端輸入密碼。",
-            "切り離しモードでは新しい接続ごとに手動でロックを解除します。Mac を離れる前にリモートでパスワードを入力できるか確認してください。"),
+        "Lock the Mac when the last client disconnects": Translation(
+            "最后一个客户端断开时锁定 Mac", "最後一個用戶端中斷連線時鎖定 Mac", "最後のクライアントの切断時に Mac をロック"),
+        "Anyone at this Mac may see and use your desktop after disconnect.": Translation(
+            "断开后，Mac 旁的人可能看到并操作你的桌面。", "中斷後，Mac 旁的人可能看到並操作你的桌面。", "切断後、この Mac の前にいる人がデスクトップを見たり操作したりできる場合があります。"),
         "Automatic unlock types your account password into the shared Mac session. System shortcuts and secure input can bypass local input filtering.": Translation(
             "自动解锁会在共享的 Mac 会话中输入你的账户密码。系统快捷键和安全输入可能绕过本地输入过滤。",
             "自動解鎖會在共用的 Mac 工作階段中輸入你的帳號密碼。系統快速鍵和安全輸入可能略過本機輸入過濾。",

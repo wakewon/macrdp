@@ -429,6 +429,10 @@ pub struct SessionTracker {
 const REACTIVATION_HOLD_MAX: Duration = Duration::from_secs(15);
 
 impl SessionTracker {
+    pub fn is_aborted(&self) -> bool {
+        self.aborted.load(Ordering::SeqCst)
+    }
+
     pub fn abort_private_session(&self) {
         if !self.aborted.swap(true, Ordering::SeqCst) {
             self.target.clear();
