@@ -107,6 +107,10 @@ The remote keyboard layout has its own setting. System dialogs follow macOS pref
    **Manual restarts disconnect active clients.** Review the listening
    address and network access under **Connection Settings…**.
 
+During a one-time Screen Recording recovery attempt, audio capture stays off until
+the server receives a fresh video frame. If you see the desktop but hear no sound,
+reconnect once after the picture appears.
+
 In mirror mode the server can listen while Screen Recording is missing. If authentication
 succeeds but the client reports insufficient privileges, check Screen Recording for
 **macrdp.app**. After an ambiguous capture error, reconnect once if the guide indicates

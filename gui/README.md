@@ -83,6 +83,11 @@ one missing permission and opens the corresponding System Settings pane
 even after macOS stops showing its consent dialog. **Restart Server…**
 disconnects active clients. An ad-hoc rebuild may need fresh grants.
 
+Automatic restart requires PID 1 as the parent and an `XPC_SERVICE_NAME` matching
+the server's bundle identifier, including any custom `BUNDLE_PREFIX`. A process
+orphaned by a terminal can also have PID 1 as its parent. Without a matching
+label, restart the server manually after granting access.
+
 The server writes `permission-status.json` in `~/Library/Application Support/macrdp/`.
 The controller checks the active LaunchAgent PID and process start time before
 using a report or sending a request via `permission-request.json`. At startup,
