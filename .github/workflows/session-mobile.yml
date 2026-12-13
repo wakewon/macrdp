@@ -103,6 +103,7 @@ jobs:
         run: |
           cargo test --locked session_display_windowserver_cycles -- --ignored --nocapture --test-threads=1
           cargo test --locked stable_identity_is_exclusive_and_reused_live -- --ignored --nocapture --test-threads=1
+          cargo test --locked detach_owner_cycle -- --ignored --nocapture --test-threads=1
 
       # The tray build also compiles the HUD and shield helpers. Both scripts
       # copy only to the runner's staging directory. No LaunchAgent is loaded.

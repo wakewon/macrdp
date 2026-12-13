@@ -2387,6 +2387,7 @@ fn main() -> Result<()> {
         let mut argv = std::env::args().skip(1);
         match argv.next().as_deref() {
             Some(permissions::PROBE_ARG) => std::process::exit(permissions::run_probe()),
+            Some(virtual_display::DETACH_ARG) => return virtual_display::run_detach_helper(argv),
             Some(virtual_display::SELECT_MODE_ARG) => {
                 let spec = argv.next().unwrap_or_default();
                 std::process::exit(virtual_display::run_select_mode_helper(&spec));

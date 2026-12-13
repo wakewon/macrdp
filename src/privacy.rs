@@ -54,7 +54,6 @@ impl Privacy {
         if self.detach {
             let guard = crate::install_overlay("detach", DetachedPrimary::install, id).await?;
             *self.detached.lock().unwrap() = Some(guard);
-            *self.changed.lock().unwrap() = Some(Instant::now());
             self.settle().await?;
         } else if self.capture {
             let guard = crate::install_overlay("capture", CapturedPrimary::install, id).await?;
@@ -108,7 +107,6 @@ impl Privacy {
             }
             if let Some(guard) = self.detached.lock().unwrap().as_mut() {
                 if guard.reconcile()? {
-                    *self.changed.lock().unwrap() = Some(Instant::now());
                     return Ok(true);
                 }
             }
@@ -122,20 +120,22 @@ impl Privacy {
         drop(self.captured.lock().unwrap().take());
         #[cfg(target_os = "macos")]
         wait_for_lock();
-        // SkyLight rejects a quick disable -> enable (CGError 1001).
-        // Lock *before* this dwell, including after a late hotplug.
+        // Preserve the capture-mode dwell. Detach no longer needs it.
         if let Some(t) = self.changed.lock().unwrap().take() {
             std::thread::sleep(Duration::from_secs(3).saturating_sub(t.elapsed()));
-        }
-        if let Some(mut child) = self.awake.lock().unwrap().take() {
-            let _ = child.kill();
-            let _ = child.wait();
         }
         let physical = (
             self.detached.lock().unwrap().take(),
             self.shielded.lock().unwrap().take(),
         );
         release_locked(physical, wait_for_lock, release);
+        // Keep the display assertion through physical recovery. Sleeping
+        // between enable and layout restoration caused CGError 1014.
+        if let Some(mut child) = self.awake.lock().unwrap().take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+
         #[cfg(target_os = "macos")]
         {
             let _ = crate::shield::hide();

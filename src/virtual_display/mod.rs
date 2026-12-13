@@ -19,10 +19,10 @@ pub use session::{AttachedDisplays, DisplayTarget};
 #[cfg(target_os = "macos")]
 pub use macos::{
     arrange_displays, arrange_displays_for_session, is_hidpi_virtual_display, online_display,
-    online_display_ids, right_edge_excluding, run_arrange_helper, run_select_mode_helper,
-    screen_is_locked, shield_keeps_physical_main, take_detach_reenable_failed, CapturedPrimary,
-    DetachedPrimary, PrimaryOverride, ShieldedPrimary, VirtualDisplay, ARRANGE_ARG,
-    FOR_SESSION_ARG, SELECT_MODE_ARG,
+    online_display_ids, right_edge_excluding, run_arrange_helper, run_detach_helper,
+    run_select_mode_helper, screen_is_locked, shield_keeps_physical_main,
+    take_detach_reenable_failed, CapturedPrimary, DetachedPrimary, PrimaryOverride,
+    ShieldedPrimary, VirtualDisplay, ARRANGE_ARG, DETACH_ARG, FOR_SESSION_ARG, SELECT_MODE_ARG,
 };
 
 #[cfg(not(target_os = "macos"))]
@@ -442,16 +442,8 @@ mod macos {
         Ok(true)
     }
 
-    /// Set true by `DetachedPrimary::drop` when its re-enable transaction is
-    /// exhausted (the panel is left disabled). On macOS 26.x the CGS app-scoped
-    /// display *disable* is not reversible in-process — only the process exiting
-    /// (which closes our CGS connection) reverts it — so a disconnect that hits
-    /// this leaves the built-in panel dark until macrdp restarts (#168). The
-    /// overlay watcher reads-and-clears this after `drop`, and under launchd
-    /// deliberately exits so KeepAlive restarts a fresh process (panel back in
-    /// ~2-3 s) instead of leaving it dark indefinitely. Process-global because
-    /// detach is single-instance and `Drop` can't return a value to the
-    /// (guard-type-generic) watcher.
+    /// A clean exit of the app-scoped display owner should bring the
+    /// panels back. Keep the launchd recovery for a failed verification.
     static DETACH_REENABLE_FAILED: std::sync::atomic::AtomicBool =
         std::sync::atomic::AtomicBool::new(false);
 
@@ -939,7 +931,20 @@ mod macos {
             // is what we add to mouse coords so CGEventPost lands events
             // on the vdisplay, not on the user's main screen.
             let id = handle.display_id();
-            let bounds = CGDisplay::new(id).bounds();
+            // Locked or waking desktops can publish an id before its bounds.
+            // Keep the same handle alive instead of immediately trying to
+            // allocate its still-registered identity again.
+            let mut bounds = CGDisplay::new(id).bounds();
+            for poll in 0..30 {
+                if bounds.size.width > 0.0 && bounds.size.height > 0.0 {
+                    break;
+                }
+                if poll == 0 {
+                    super::wake_display();
+                }
+                std::thread::sleep(Duration::from_millis(100));
+                bounds = CGDisplay::new(id).bounds();
+            }
             if bounds.size.width <= 0.0 || bounds.size.height <= 0.0 {
                 return Err(anyhow!(
                     "virtual display registered (id={id}) but CGDisplayBounds \
@@ -1470,271 +1475,281 @@ mod macos {
         }
     }
 
-    /// Makes the Mac headless except via the virtual display: every
-    /// active physical display (built-in panel, any attached external
-    /// monitors) is disabled at the WindowServer level — backlight
-    /// off, no menu bar, no windows can be placed there, cursor can't
-    /// cross onto them.
-    ///
-    /// Drop re-enables every detached display and restores its
-    /// original origin. All CGConfigure transactions here use
-    /// `ConfigureForAppOnly`: macOS automatically reverts every
-    /// change when this process exits, so even a hard crash (signal,
-    /// SIGKILL, panic past unwinding) leaves the panel re-enabled —
-    /// no logout dance required. ForAppOnly also avoids the
-    /// session-state accumulation that previously made the re-enable
-    /// transaction synchronously reject with CGError 1001 on the
-    /// second connect/disconnect cycle (and on first cycle of any
-    /// run that inherited dirty session state from a prior failed
-    /// run).
+    pub const DETACH_ARG: &str = "--internal-detach-batch";
+
+    // ConfigureForAppOnly lives as long as the CGS connection. Each batch
+    // has its own process so its view of the active list cannot go stale
+    // in the server, and exit rolls back the changes even after CGError
+    // 1001/1014. The server alone owns the virtual display.
+    struct Batch {
+        child: std::process::Child,
+        socket: std::os::unix::net::UnixStream,
+    }
+
+    impl Batch {
+        fn start(vd: u32, ids: &[u32]) -> Result<Self> {
+            use std::io::Read;
+            use std::os::fd::OwnedFd;
+            use std::process::{Command, Stdio};
+            let (socket, peer) = std::os::unix::net::UnixStream::pair()?;
+            socket.set_read_timeout(Some(Duration::from_secs(6)))?;
+            let mut cmd = Command::new(std::env::current_exe()?);
+            #[cfg(not(test))]
+            cmd.arg(DETACH_ARG)
+                .arg(vd.to_string())
+                .args(ids.iter().map(u32::to_string));
+            #[cfg(test)]
+            cmd.args([
+                "--ignored",
+                "--exact",
+                "virtual_display::macos::detach_child_entry",
+            ])
+            .env(
+                "MACRDP_TEST_BATCH",
+                std::iter::once(&vd)
+                    .chain(ids)
+                    .map(u32::to_string)
+                    .collect::<Vec<_>>()
+                    .join(","),
+            );
+            let child = cmd
+                .stdin(Stdio::from(OwnedFd::from(peer)))
+                .stdout(Stdio::null())
+                .spawn()?;
+            let mut batch = Self { child, socket };
+            let mut ack = [0u8];
+            batch
+                .socket
+                .read_exact(&mut ack)
+                .context("waiting for physical display owner")?;
+            if ack != [1] {
+                return Err(anyhow!("physical display owner rejected the batch"));
+            }
+            Ok(batch)
+        }
+    }
+
+    impl Drop for Batch {
+        fn drop(&mut self) {
+            // EOF also covers parent crashes. Bound the wait if WindowServer
+            // got stuck partway through a configuration.
+            let _ = self.socket.shutdown(std::net::Shutdown::Both);
+            for _ in 0..20 {
+                if matches!(self.child.try_wait(), Ok(Some(_))) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+
+    pub fn run_detach_helper(mut args: impl Iterator<Item = String>) -> Result<()> {
+        use std::io::{Read, Write};
+        use std::os::fd::FromRawFd;
+        // The parent supplies a private socket on fd 0. No listener.
+        let mut channel = unsafe { std::os::unix::net::UnixStream::from_raw_fd(0) };
+        channel
+            .peer_addr()
+            .context("expected a private control socket")?;
+        let vd_id = args
+            .next()
+            .context("missing virtual display")?
+            .parse::<u32>()?;
+        let ids = args
+            .map(|arg| arg.parse::<u32>())
+            .collect::<Result<Vec<_>, _>>()?;
+        if vd_id == 0 || ids.is_empty() || ids.contains(&vd_id) || ids.contains(&0) {
+            return Err(anyhow!("invalid physical display batch"));
+        }
+        let vd = CGDisplay::new(vd_id);
+        if !vd.is_active() || vd.is_builtin() {
+            return Err(anyhow!("inactive or builtin virtual target"));
+        }
+        let mirrors: Vec<_> = ids
+            .iter()
+            .copied()
+            .filter(|id| CGDisplay::new(*id).mirrors_display() == vd_id)
+            .collect();
+        if !mirrors.is_empty() {
+            break_mirror(vd_id, &mirrors)?;
+            std::thread::sleep(TX_SETTLE);
+        }
+        // Read again in this fresh process. A panel seen by the server
+        // may already have been retired by an earlier transaction.
+        let active: Vec<_> = ids
+            .into_iter()
+            .filter(|id| CGDisplay::new(*id).is_active())
+            .collect();
+        if !active.is_empty() {
+            let enabler = private_api::DisplayEnabler::load()?;
+            // Preserve the two-transaction sequence. Only shift a new
+            // active batch, never a panel already in the disabled set.
+            let config = vd
+                .begin_configuration()
+                .map_err(|e| anyhow!("begin move: {e}"))?;
+            vd.configure_display_origin(&config, 0, 0)
+                .map_err(|e| anyhow!("move virtual: {e}"))?;
+            let mut x = vd.bounds().size.width.round() as i32;
+            for &id in &active {
+                let d = CGDisplay::new(id);
+                d.configure_display_origin(&config, x, 0)
+                    .map_err(|e| anyhow!("move panel {id}: {e}"))?;
+                x += d.bounds().size.width.round() as i32;
+            }
+            vd.complete_configuration(&config, CGConfigureOption::ConfigureForAppOnly)
+                .map_err(|e| anyhow!("complete move: {e}"))?;
+            std::thread::sleep(TX_SETTLE);
+            let config = vd
+                .begin_configuration()
+                .map_err(|e| anyhow!("begin disable: {e}"))?;
+            for id in active {
+                if CGDisplay::new(id).is_active() {
+                    enabler.set(config, id, false)?;
+                }
+            }
+            vd.complete_configuration(&config, CGConfigureOption::ConfigureForAppOnly)
+                .map_err(|e| anyhow!("complete disable: {e}"))?;
+        }
+        channel.write_all(&[1])?;
+        let _ = channel.read(&mut [0u8; 1]);
+        Ok(())
+    }
+
+    #[cfg(test)]
+    #[test]
+    #[ignore = "internal child of detach_owner_cycle"]
+    fn detach_child_entry() {
+        if let Ok(spec) = std::env::var("MACRDP_TEST_BATCH") {
+            run_detach_helper(spec.split(',').map(str::to_owned)).unwrap();
+        }
+    }
+
+    #[cfg(test)]
+    #[test]
+    #[ignore = "changes only disposable displays on a hosted Mac"]
+    fn detach_owner_cycle() {
+        // Use a second test-only virtual display as the physical stand-in.
+        // No lock, event taps, RDP listener, or disable of the runner's own panel.
+        let remote = VirtualDisplay::new(600, 1252, 60, false, 1).unwrap();
+        let panel = VirtualDisplay::new_with_identity(
+            1280,
+            720,
+            60,
+            false,
+            1,
+            super::display_serial() | (1 << 24),
+            None,
+        )
+        .unwrap();
+        let id = panel.display_id();
+        let wait = |active: bool| {
+            for _ in 0..40 {
+                if CGDisplay::active_displays().unwrap().contains(&id) == active {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            panic!("panel {id} did not reach active={active}");
+        };
+        wait(true);
+        for _ in 0..2 {
+            let owner = Batch::start(remote.display_id(), &[id]).unwrap();
+            wait(false);
+            assert!(CGDisplay::new(remote.display_id()).is_active());
+            drop(owner);
+            wait(true);
+            println!("panel {id} retired and returned after owner exit");
+        }
+        drop(panel);
+        drop(remote);
+        let reconnect = VirtualDisplay::new(600, 1252, 60, false, 1).unwrap();
+        assert!(CGDisplay::new(reconnect.display_id()).is_active());
+    }
+
     pub struct DetachedPrimary {
         virtual_id: u32,
-        virtual_old_origin: (i32, i32),
-        /// Each physical display we disabled, with its origin at
-        /// install time (so Drop can put it back where it was).
-        detached: Vec<(u32, (i32, i32))>,
-        enabler: private_api::DisplayEnabler,
+        batches: Vec<Batch>,
+        pending: Vec<u32>,
     }
 
     impl DetachedPrimary {
-        pub fn install(virtual_display_id: u32) -> Result<Self> {
-            let enabler = private_api::DisplayEnabler::load()
-                .context("loading CGSConfigureDisplayEnabled private symbol")?;
-
-            // Capture vd's pre-install bounds.
-            let vd = CGDisplay::new(virtual_display_id);
-            let vd_bounds = vd.bounds();
-            let virtual_old_origin = (
-                vd_bounds.origin.x.round() as i32,
-                vd_bounds.origin.y.round() as i32,
-            );
+        pub fn install(virtual_id: u32) -> Result<Self> {
             let mut guard = Self {
-                virtual_id: virtual_display_id,
-                virtual_old_origin,
-                detached: Vec::new(),
-                enabler,
+                virtual_id,
+                batches: Vec::new(),
+                pending: Vec::new(),
             };
             guard.reconcile()?;
             Ok(guard)
         }
 
-        /// This mode is mutually exclusive with multi-monitor. Always use
-        /// the live id after a wake. Never disable the last working screen.
         pub fn reconcile(&mut self) -> Result<bool> {
-            let virtual_display_id = super::current_id(self.virtual_id);
-            // A mirrored panel may be online but absent from the active
-            // list. Separate it before counting clean samples. Removing the
-            // session-only mirror master on teardown retires this relation.
-            let vd = CGDisplay::new(virtual_display_id);
-            if vd.is_in_mirror_set() {
-                let panels: Vec<_> = online_displays()
-                    .map_err(|e| anyhow!("online displays: CGError {e}"))?
-                    .into_iter()
-                    .filter(|&id| CGDisplay::new(id).mirrors_display() == virtual_display_id)
-                    .collect();
-                if panels.is_empty() {
-                    return Err(anyhow!("virtual display has no independent framebuffer"));
+            for batch in &mut self.batches {
+                if batch.child.try_wait()?.is_some() {
+                    return Err(anyhow!("physical display owner exited early"));
                 }
-                break_mirror(virtual_display_id, &panels)?;
-                return Ok(true);
             }
-            let actives = CGDisplay::active_displays()
-                .map_err(|e| anyhow!("CGGetActiveDisplayList: CGError {e}"))?;
-            let ids = super::detach_targets(virtual_display_id, &actives)
-                .ok_or_else(|| anyhow!("virtual display is not active"))?;
-            if ids.is_empty() {
-                return Ok(false);
-            }
-            let detached: Vec<_> = ids
-                .into_iter()
-                .map(|id| {
-                    let b = CGDisplay::new(id).bounds();
-                    (id, (b.origin.x.round() as i32, b.origin.y.round() as i32))
-                })
-                .collect();
-            super::remember_origins(&mut self.detached, &detached);
-            crate::shield::show(&[virtual_display_id])?;
-            self.disable(vd, &detached)?;
-            tracing::info!(count = detached.len(), "detached active physical displays");
-            Ok(true)
-        }
-
-        fn disable(&self, vd: CGDisplay, detached: &[(u32, (i32, i32))]) -> Result<()> {
-            // Tx 1: only origin moves. Mixing the disable into this tx tripped
-            // SkyLight badly — the move never reached the disabled display,
-            // which then refused to re-enable on Drop (CGError 1001 at
-            // complete-time). Keep each transaction single-purpose so the
-            // display's state machine stays consistent.
-            let config = vd
-                .begin_configuration()
-                .map_err(|e| anyhow!("CGBeginDisplayConfiguration (move-tx): CGError {e}"))?;
-            let queue_moves = || -> Result<()> {
-                vd.configure_display_origin(&config, 0, 0)
-                    .map_err(|e| anyhow!("CGConfigureDisplayOrigin(vd, 0, 0): CGError {e}"))?;
-                let mut x_off = vd.bounds().size.width.round() as i32;
-                for (id, _) in detached {
-                    let d = CGDisplay::new(*id);
-                    if d.is_active() {
-                        d.configure_display_origin(&config, x_off, 0)
-                            .map_err(|e| anyhow!("moving display {id}: CGError {e}"))?;
-                        x_off += d.bounds().size.width.round() as i32;
+            let id = super::current_id(self.virtual_id);
+            let active =
+                CGDisplay::active_displays().map_err(|e| anyhow!("active displays: {e}"))?;
+            let mut panels = super::detach_targets(id, &active)
+                .ok_or_else(|| anyhow!("virtual display {id} is inactive"))?;
+            if CGDisplay::new(id).is_in_mirror_set() {
+                let mut found = false;
+                for other in online_displays().map_err(|e| anyhow!("online displays: {e}"))? {
+                    if CGDisplay::new(other).mirrors_display() == id {
+                        found = true;
+                        if !panels.contains(&other) {
+                            panels.push(other);
+                        }
                     }
                 }
-                Ok(())
-            };
-            if let Err(error) = queue_moves() {
-                let _ = vd.cancel_configuration(&config);
-                return Err(error);
-            }
-            vd.complete_configuration(&config, CGConfigureOption::ConfigureForAppOnly)
-                .map_err(|e| anyhow!("CGCompleteDisplayConfiguration (move-tx): CGError {e}"))?;
-
-            std::thread::sleep(TX_SETTLE);
-
-            // Tx 2: only disables. By now the move has propagated, so disable
-            // applies cleanly and the display's last-known position is the
-            // shifted one — important because that's what SkyLight will
-            // validate against on the eventual re-enable.
-            let config = vd
-                .begin_configuration()
-                .map_err(|e| anyhow!("CGBeginDisplayConfiguration (disable-tx): CGError {e}"))?;
-            for (id, _) in detached {
-                if CGDisplay::new(*id).is_active() {
-                    if let Err(error) = self.enabler.set(config, *id, false) {
-                        let _ = vd.cancel_configuration(&config);
-                        return Err(error);
-                    }
+                if !found {
+                    return Err(anyhow!("virtual target is mirrored from another screen"));
                 }
             }
-            vd.complete_configuration(&config, CGConfigureOption::ConfigureForAppOnly)
-                .map_err(|e| anyhow!("CGCompleteDisplayConfiguration (disable-tx): CGError {e}"))?;
-
-            Ok(())
+            let next = super::new_panels(&mut self.pending, &panels);
+            if !next.is_empty() {
+                if self.batches.len() >= 8 {
+                    return Err(anyhow!("physical topology did not stabilize"));
+                }
+                crate::shield::show(&[id])?;
+                tracing::info!(virtual_id = id, ?next, "detaching newly active panels");
+                self.batches.push(Batch::start(id, &next)?);
+                self.pending.extend(next);
+            }
+            // A panel still retiring is not a clean sample. The caller
+            // waits or ends setup, but never issues the move twice.
+            Ok(!panels.is_empty())
         }
     }
 
     impl Drop for DetachedPrimary {
         fn drop(&mut self) {
-            tracing::info!(
-                detached_count = self.detached.len(),
-                "DetachedPrimary::drop running — re-enabling physical displays"
-            );
-            if self.detached.is_empty() {
+            if self.batches.is_empty() {
                 return;
             }
-            // A reconfiguration while the displays sleep fails with CGError
-            // 1014. Start waking them without waiting: this runs on the
-            // session watcher, and the re-enable below retries with a backoff.
-            if super::any_display_asleep() {
-                super::wake_display();
+            // Unwind nested app-only configurations in reverse order.
+            while let Some(owner) = self.batches.pop() {
+                drop(owner);
             }
-            let any = CGDisplay::new(super::current_id(self.virtual_id));
-
-            // Two transactions: re-enable in tx 1, reposition in tx 2.
-            // Mixing both in a single transaction trips CGError 1001
-            // (kCGErrorIllegalArgument) at complete-time — configure_display_origin
-            // on a display that's transitioning disabled→enabled inside the
-            // same transaction is rejected, which rolls back the enable too,
-            // leaving the displays dark until process exit (ForAppOnly).
-            //
-            // Enable-tx is retried on failure as a defensive measure; with
-            // ForAppOnly scope the per-cycle state stacking that historically
-            // forced retries should no longer occur, but CG occasionally
-            // returns transient 1001s during display state transitions so the
-            // retry stays in as cheap insurance. If retries do exhaust, the
-            // ForAppOnly scope guarantees the displays come back the moment
-            // this process exits — no logout required.
-            const MAX_ENABLE_ATTEMPTS: u32 = 3;
-            const ENABLE_RETRY_BACKOFF: Duration = Duration::from_secs(2);
-            let mut enable_ok = false;
-            for attempt in 1..=MAX_ENABLE_ATTEMPTS {
-                let config = match any.begin_configuration() {
-                    Ok(c) => c,
-                    Err(e) => {
-                        tracing::warn!(
-                            attempt,
-                            "could not begin enable-tx during detach restore (CGError {e})"
-                        );
-                        if attempt < MAX_ENABLE_ATTEMPTS {
-                            std::thread::sleep(ENABLE_RETRY_BACKOFF);
-                        }
-                        continue;
-                    }
-                };
-                for (id, _) in &self.detached {
-                    if let Err(e) = self.enabler.set(config, *id, true) {
-                        tracing::warn!(attempt, "could not queue enable for display {id} ({e})");
+            let vd = super::current_id(self.virtual_id);
+            for poll in 0..30 {
+                if let Ok(ids) = CGDisplay::active_displays() {
+                    if ids.iter().any(|&id| id != vd) {
+                        tracing::info!(?ids, "physical console restored after display owner exit");
+                        return;
                     }
                 }
-                match any.complete_configuration(&config, CGConfigureOption::ConfigureForAppOnly) {
-                    Ok(()) => {
-                        if attempt > 1 {
-                            tracing::info!(attempt, "enable-tx succeeded on retry");
-                        }
-                        enable_ok = true;
-                        break;
-                    }
-                    Err(e) => {
-                        tracing::warn!(attempt, "enable-tx complete failed (CGError {e})");
-                        if attempt < MAX_ENABLE_ATTEMPTS {
-                            super::wake_display();
-                            std::thread::sleep(ENABLE_RETRY_BACKOFF);
-                        }
-                    }
+                if poll == 4 {
+                    super::wake_display();
                 }
+                std::thread::sleep(Duration::from_millis(100));
             }
-            if !enable_ok {
-                // The panel is left disabled. On macOS 26.x this is not
-                // recoverable in-process (the CGS app-scoped disable only
-                // reverts when our CGS connection closes, i.e. on process
-                // exit) — so flag it for the overlay watcher, which under
-                // launchd will exit to trigger a clean restart (#168).
-                DETACH_REENABLE_FAILED.store(true, std::sync::atomic::Ordering::SeqCst);
-                tracing::warn!(
-                    "exhausted enable-tx retries; the built-in display is left \
-                     disabled — it re-enables only when this process exits \
-                     (ForAppOnly scope). Under launchd macrdp will restart to \
-                     restore it (#168)."
-                );
-                return;
-            }
-
-            std::thread::sleep(TX_SETTLE);
-
-            // Now the displays are live again; queue origin restores in a
-            // second transaction. Best-effort — a wrong origin is far less
-            // bad than a dark display.
-            let config = match any.begin_configuration() {
-                Ok(c) => c,
-                Err(e) => {
-                    tracing::warn!(
-                        "displays re-enabled but could not begin reposition-tx \
-                         (CGError {e}); layout will be wrong until logout"
-                    );
-                    return;
-                }
-            };
-            for (id, origin) in &self.detached {
-                let _ = CGDisplay::new(*id).configure_display_origin(&config, origin.0, origin.1);
-            }
-            let _ = CGDisplay::new(super::current_id(self.virtual_id)).configure_display_origin(
-                &config,
-                self.virtual_old_origin.0,
-                self.virtual_old_origin.1,
-            );
-            if let Err(e) =
-                any.complete_configuration(&config, CGConfigureOption::ConfigureForAppOnly)
-            {
-                tracing::warn!(
-                    "displays re-enabled but reposition-tx failed (CGError {e}); \
-                     layout will revert to original on process exit"
-                );
-            } else {
-                tracing::info!(
-                    detached_count = self.detached.len(),
-                    "re-enabled detached displays and restored layout"
-                );
-            }
+            tracing::warn!("no physical panel active after detach owner exit");
+            DETACH_REENABLE_FAILED.store(true, std::sync::atomic::Ordering::SeqCst);
         }
     }
 
@@ -3326,21 +3341,26 @@ fn detach_targets(id: u32, active: &[u32]) -> Option<Vec<u32>> {
     })
 }
 
-fn remember_origins(saved: &mut Vec<(u32, (i32, i32))>, batch: &[(u32, (i32, i32))]) {
-    for &(id, origin) in batch {
-        if !saved.iter().any(|(seen, _)| *seen == id) {
-            saved.push((id, origin));
-        }
-    }
+/// Keep a disable pending until the panel actually leaves the active
+/// list. An id that disappears and later returns is a new hotplug.
+fn new_panels(pending: &mut Vec<u32>, active: &[u32]) -> Vec<u32> {
+    pending.retain(|id| active.contains(id));
+    active
+        .iter()
+        .copied()
+        .filter(|id| !pending.contains(id))
+        .collect()
 }
 
 #[test]
-fn detach_follows_wake_and_preserves_first_origins() {
+fn detach_does_not_move_retiring_panels_twice() {
     assert_eq!(detach_targets(9, &[9]), Some(vec![]));
     assert_eq!(detach_targets(9, &[2, 9]), Some(vec![2]));
-    assert_eq!(detach_targets(9, &[9, 3, 2]), Some(vec![3, 2]));
     assert_eq!(detach_targets(9, &[2, 3]), None);
-    let mut saved = vec![(2, (-800, 0))];
-    remember_origins(&mut saved, &[(2, (1920, 0)), (3, (0, 0))]);
-    assert_eq!(saved, vec![(2, (-800, 0)), (3, (0, 0))]);
+    let mut pending = vec![2, 3];
+    assert!(new_panels(&mut pending, &[2, 3]).is_empty());
+    assert_eq!(new_panels(&mut pending, &[3, 4]), vec![4]);
+    pending.push(4);
+    assert!(new_panels(&mut pending, &[]).is_empty());
+    assert_eq!(new_panels(&mut pending, &[2]), vec![2]);
 }
