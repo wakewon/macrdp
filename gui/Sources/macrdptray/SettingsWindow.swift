@@ -713,7 +713,7 @@ private struct StatusView: View {
                     row(L("Uptime"), stats.uptime.isEmpty ? "—" : stats.uptime)
                     row(L("Memory"), L("%@ MB (%@% of RAM)", String(format: "%.0f", stats.rssMB),
                                          String(format: "%.1f", stats.memPct)))
-                    row("CPU", String(format: "%.1f%%", stats.cpu))
+                    row(L("CPU"), String(format: "%.1f%%", stats.cpu))
                 }
             }
             Section(L("Connection")) {

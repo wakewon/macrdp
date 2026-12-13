@@ -119,6 +119,9 @@ jobs:
         with:
           key: aarch64-apple-darwin
 
+      - name: Check translation tables and controller lookups
+        run: python3 scripts/check-translations.py
+
       # Full suite including the macOS-gated pure-logic tests (resolve_dest,
       # keyboard-layout parsing, h264 NAL conversion, aac, etc.). These are
       # pure-logic and headless — they do NOT require Screen Recording /

@@ -123,9 +123,11 @@ jobs:
           cargo build --release --locked --manifest-path ifd-handler/Cargo.toml
           SKIP_BUILD=1 packaging/make-app.sh
           resources="$APP_DIR/macrdp.app/Contents/Resources"
-          for region in en zh-Hans zh-Hant ja; do
-            plutil -lint "$resources/$region.lproj/InfoPlist.strings"
-            plutil -lint "packaging/localizations/camera/$region.lproj/InfoPlist.strings"
+          for table in gui/Sources/macrdptray/Localizations/*.lproj/*.strings; do
+            cmp "$table" "$APP_DIR/macrdpController.app/Contents/Resources/${table#*/Localizations/}"
+          done
+          for table in packaging/localizations/server/*.lproj/*.strings; do
+            cmp "$table" "$resources/${table#*/server/}"
           done
           cmp packaging/icon.png "$resources/macrdp-icon.png"
           cmp packaging/icon.png "$APP_DIR/macrdpController.app/Contents/Resources/macrdp-icon.png"
@@ -159,7 +161,7 @@ jobs:
           assert set(folder.glob("*")) == before, "the probe created server state"
           print("Two passive permission probes exited without launching the server.")
           PY
-      - name: Render dark and light previews in four languages
+      - name: Render dark and light previews for every bundled language
         if: matrix.task == 'package'
         run: |
           "$RUNNER_TEMP/preview/macrdpController.app/Contents/MacOS/macrdptray" --render-setup "$RUNNER_TEMP/guide"

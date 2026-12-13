@@ -45,12 +45,8 @@ windows and menus and leave the server configuration, keyboard layout and
 active sessions alone. The server reads the selection when it needs to send
 the local unlock notification. macOS controls the language of system prompts.
 
-Use `L("English text")` for controller copy. Add each English key once to
-`CommonStrings.swift`, `SettingsStrings.swift` or `TrayStrings.swift` with
-a `Translation` containing all three translations. Keep dynamic values in
-`%@` placeholders. Run `python3 scripts/check-translations.py` from the repo
-root to find missing, duplicate or unused keys. The Swift tests check the
-placeholder counts and the user's language preference.
+The menu discovers bundled languages. See [Contributing translations](../docs/translations.md)
+for controller strings, notifications, usage descriptions and coverage checks.
 
 The guide, drag preview, About window and running controller's Dock icon use
 the stock artwork with an appearance-specific plate. With Xcode 26 or later,

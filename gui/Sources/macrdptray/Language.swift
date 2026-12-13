@@ -1,59 +1,62 @@
 import AppKit
 import SwiftUI
 
-enum Language: String, CaseIterable, Identifiable {
-    case system, english = "en", simplified = "zh-Hans", traditional = "zh-Hant", japanese = "ja"
-
+struct Language: RawRepresentable, Hashable, Identifiable {
+    let rawValue: String
     var id: String { rawValue }
 
-    // Names remain recognizable even when a different language was selected accidentally.
+    private init(_ tag: String) { rawValue = tag }
+    static let system = Language("system")
+    static let english = Language("en")
+
+    // The signed app has standard top-level lproj folders. SwiftPM preserves
+    // their original BCP 47 spelling under Localizations for swift run/test.
+    private static let bundles: [String: Bundle] = {
+        if Bundle.main.bundleURL.pathExtension == "app", let url = Bundle.main.resourceURL {
+            return discover(in: url)
+        }
+        return discover(in: Bundle.module.resourceURL!.appendingPathComponent("Localizations"))
+    }()
+
+    static func discover(in root: URL) -> [String: Bundle] {
+        let urls = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        var result: [String: Bundle] = [:]
+        for url in urls where url.pathExtension == "lproj" {
+            let tag = url.deletingPathExtension().lastPathComponent
+            guard tag != "Base", tag != system.rawValue,
+                  FileManager.default.fileExists(atPath: url.appendingPathComponent("Localizable.strings").path)
+            else { continue }
+            result[tag] = Bundle(url: url)
+        }
+        return result
+    }
+
+    static let allCases = [system] + bundles.keys.sorted().map { Language($0) }
+
+    init?(rawValue: String) {
+        guard rawValue == Self.system.rawValue || Self.bundles[rawValue] != nil else { return nil }
+        self.init(rawValue)
+    }
+
     var name: String {
-        switch self {
-        case .system: return L("System Default")
-        case .english: return "English"
-        case .simplified: return "简体中文"
-        case .traditional: return "繁體中文"
-        case .japanese: return "日本語"
-        }
+        if self == .system { return L("System Default") }
+        return Locale(identifier: rawValue).localizedString(forIdentifier: rawValue) ?? rawValue
     }
 
-    func resolved(preferred: [String] = Locale.preferredLanguages) -> Language {
+    private static let tags = bundles.keys.sorted()
+
+    func resolved(preferred: [String] = Locale.preferredLanguages, available: [String] = tags) -> Language {
         guard self == .system else { return self }
-        for tag in preferred {
-            let parts = tag.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" })
-            switch parts.first {
-            case "zh":
-                if parts.contains("hans") { return .simplified }
-                if parts.contains(where: { ["hant", "tw", "hk", "mo"].contains($0) }) { return .traditional }
-                return .simplified
-            case "en": return .english
-            case "ja": return .japanese
-            default: continue
-            }
-        }
-        return .english
-    }
-}
-
-/// English is the lookup key. The initializer requires a value for every other language.
-struct Translation {
-    let simplified: String
-    let traditional: String
-    let japanese: String
-
-    init(_ simplified: String, _ traditional: String, _ japanese: String) {
-        self.simplified = simplified
-        self.traditional = traditional
-        self.japanese = japanese
+        let tags = preferred.map { $0.replacingOccurrences(of: "_", with: "-") }
+        guard !tags.isEmpty, let tag = Bundle.preferredLocalizations(
+            from: available, forPreferences: tags
+        ).first else { return .english }
+        return Language(rawValue: tag) ?? .english
     }
 
-    func value(for language: Language, key: String) -> String {
-        switch language {
-        case .simplified: return simplified
-        case .traditional: return traditional
-        case .japanese: return japanese
-        case .system, .english: return key
-        }
+    func lookup(_ key: String) -> String {
+        let fallback = Self.bundles["en"]?.localizedString(forKey: key, value: key, table: nil) ?? key
+        return Self.bundles[rawValue]?.localizedString(forKey: key, value: fallback, table: nil) ?? fallback
     }
 }
 
@@ -61,13 +64,10 @@ final class AppLanguage: ObservableObject {
     static let shared = AppLanguage(defaults: .standard)
     static let key = "interfaceLanguage"
     static let changed = Notification.Name("macrdp.interfaceLanguageChanged")
-    static let entries = CommonStrings.entries
-        .merging(SettingsStrings.entries) { first, _ in first }
-        .merging(TrayStrings.entries) { first, _ in first }
-
     @Published private(set) var choice: Language
     private let defaults: UserDefaults
-    var effective: Language { choice.resolved() }
+    private static let systemLanguage = Language.system.resolved()
+    var effective: Language { choice == .system ? Self.systemLanguage : choice }
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
@@ -85,10 +85,10 @@ final class AppLanguage: ObservableObject {
     func preview(_ value: Language) { choice = value }
 
     static func text(_ key: String, in language: Language, arguments: [String] = []) -> String {
-        let format = entries[key]?.value(for: language, key: key) ?? key
+        let format = language.lookup(key)
         guard !arguments.isEmpty else { return format }
         // Do not interpret percent signs in user data, technical labels or translations.
-        let parts = format.components(separatedBy: "%@")
+        let parts = format.replacingOccurrences(of: "%d", with: "%@").components(separatedBy: "%@")
         guard parts.count == arguments.count + 1 else { return key }
         return zip(arguments, parts.dropFirst()).reduce(parts[0]) { $0 + $1.0 + $1.1 }
     }

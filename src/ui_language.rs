@@ -1,129 +1,95 @@
-//! Match the controller's language for the server's local notification.
-//! Resolve at delivery time so a menu change never needs a server restart.
+//! Read the controller preference at delivery time. macOS chooses the
+//! localization for system prompts independently via InfoPlist.strings.
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Language {
-    English,
-    Simplified,
-    Traditional,
-    Japanese,
-}
-
-fn resolve(choice: &str, preferred: impl IntoIterator<Item = impl AsRef<str>>) -> Language {
-    use Language::*;
-    match choice {
-        "en" => English,
-        "zh-Hans" => Simplified,
-        "zh-Hant" => Traditional,
-        "ja" => Japanese,
-        _ => preferred
-            .into_iter()
-            .find_map(|tag| {
-                let tag = tag.as_ref().to_ascii_lowercase();
-                let mut parts = tag.split(['-', '_']);
-                match parts.next()? {
-                    "en" => Some(English),
-                    "ja" => Some(Japanese),
-                    "zh" if parts.clone().any(|p| p == "hans") => Some(Simplified),
-                    "zh" if parts.any(|p| matches!(p, "hant" | "hk" | "tw" | "mo")) => {
-                        Some(Traditional)
-                    }
-                    "zh" => Some(Simplified),
-                    _ => None,
-                }
-            })
-            .unwrap_or(English),
-    }
+fn explicit_tag(choice: &str) -> Option<&str> {
+    (!choice.is_empty()
+        && choice != "system"
+        && choice
+            .split('-')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric())))
+    .then_some(choice)
 }
 
 #[cfg(target_os = "macos")]
-fn current() -> Language {
+fn preference(server: &str) -> String {
     use core_foundation::{
-        array::{CFArray, CFArrayRef},
         base::{CFType, CFTypeRef, TCFType},
-        bundle::{CFBundleGetIdentifier, CFBundleGetMainBundle},
         string::{CFString, CFStringRef},
     };
-
     #[link(name = "CoreFoundation", kind = "framework")]
     extern "C" {
         fn CFPreferencesCopyAppValue(key: CFStringRef, application_id: CFStringRef) -> CFTypeRef;
-        fn CFLocaleCopyPreferredLanguages() -> CFArrayRef;
     }
 
-    // SAFETY: Core Foundation owns the bundle and its identifier. Both can
-    // be absent for an unbundled invocation. Copy functions return owned
-    // objects, and the preference's type is checked before reading it.
+    let controller = CFString::new(&format!("{server}.controller"));
+    let key = CFString::from_static_string("interfaceLanguage");
+    // SAFETY: Copy returns an owned value or null. Check its type before use.
     unsafe {
-        let bundle = CFBundleGetMainBundle();
-        let mut server = "com.clintcan.macrdp".to_owned();
-        if !bundle.is_null() {
-            let id = CFBundleGetIdentifier(bundle);
-            if !id.is_null() {
-                server = CFString::wrap_under_get_rule(id).to_string();
-            }
-        }
-        let controller = CFString::new(&format!("{server}.controller"));
-        let key = CFString::from_static_string("interfaceLanguage");
         let value =
             CFPreferencesCopyAppValue(key.as_concrete_TypeRef(), controller.as_concrete_TypeRef());
-        let choice = (!value.is_null())
+        (!value.is_null())
             .then(|| CFType::wrap_under_create_rule(value).downcast_into::<CFString>())
             .flatten()
             .map(|s| s.to_string())
-            .unwrap_or_default();
-
-        // CFLocale supplies the user's ordered AppleLanguages as CFStrings.
-        let languages = CFLocaleCopyPreferredLanguages();
-        let preferred =
-            (!languages.is_null()).then(|| CFArray::<CFString>::wrap_under_create_rule(languages));
-        resolve(
-            &choice,
-            preferred
-                .iter()
-                .flat_map(|a| a.iter())
-                .map(|s| s.to_string()),
-        )
+            .unwrap_or_default()
     }
 }
 
-// Only fixed scripts can reach osascript. Never insert a preference or locale.
 #[cfg(target_os = "macos")]
-pub fn unlock_alert_script() -> &'static str {
-    match current() {
-        Language::English => {
-            r#"display notification "Auto-unlock stopped after repeated failures. You may need to unlock this Mac manually." with title "macrdp" sound name "Basso""#
-        }
-        Language::Simplified => {
-            r#"display notification "多次尝试失败，已停止自动解锁。你可能需要手动解锁这台 Mac。" with title "macrdp" sound name "Basso""#
-        }
-        Language::Traditional => {
-            r#"display notification "多次嘗試失敗，已停止自動解鎖。你可能需要手動解鎖這部 Mac。" with title "macrdp" sound name "Basso""#
-        }
-        Language::Japanese => {
-            r#"display notification "複数回失敗したため自動ロック解除を停止しました。この Mac を手動でロック解除する必要があります。" with title "macrdp" sound name "Basso""#
-        }
-    }
+pub fn unlock_alert() -> String {
+    use objc2_foundation::{NSBundle, NSString};
+
+    // SAFETY: Foundation returns retained objects. Only a validated single
+    // language tag can name a subdirectory of this app's resource folder.
+    objc2::rc::autoreleasepool(|_| unsafe {
+        let main = NSBundle::mainBundle();
+        let id = main
+            .bundleIdentifier()
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| "com.clintcan.macrdp".to_owned());
+        let choice = preference(&id);
+        let key = NSString::from_str("AutoUnlockStopped");
+        // An unbundled CLI has no resource files.
+        let fallback = NSString::from_str("Auto-unlock stopped after repeated failures. You may need to unlock this Mac manually.");
+        let Some(root) = main.resourcePath() else {
+            return fallback.to_string();
+        };
+        let load = |tag: &str| {
+            NSBundle::bundleWithPath(&NSString::from_str(&format!("{root}/{tag}.lproj")))
+        };
+        let english = load("en").map_or(fallback.clone(), |bundle| {
+            bundle.localizedStringForKey_value_table(&key, Some(&fallback), None)
+        });
+        let selected = match explicit_tag(&choice) {
+            Some(tag) => load(tag),
+            None => Some(main),
+        };
+        selected.map_or_else(
+            || english.to_string(),
+            |bundle| {
+                bundle
+                    .localizedStringForKey_value_table(&key, Some(&english), None)
+                    .to_string()
+            },
+        )
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{resolve, Language::*};
-
     #[test]
-    fn explicit_controller_setting_takes_precedence() {
-        assert_eq!(resolve("en", ["ja"]), English);
-        assert_eq!(resolve("zh-Hans", ["zh-Hant"]), Simplified);
-        assert_eq!(resolve("zh-Hant", ["en"]), Traditional);
-        assert_eq!(resolve("ja", ["en"]), Japanese);
+    fn preference_is_a_single_language_tag() {
+        for tag in ["fr", "pt-BR", "zh-Hant", "es-419"] {
+            assert_eq!(super::explicit_tag(tag), Some(tag));
+        }
+        for tag in ["", "system", "../en", "/tmp", "en.lproj", "en-", "en\n"] {
+            assert_eq!(super::explicit_tag(tag), None);
+        }
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
-    fn system_and_invalid_settings_follow_supported_languages_in_order() {
-        assert_eq!(resolve("", ["fr", "zh_HK", "en"]), Traditional);
-        assert_eq!(resolve("invalid", ["ja-JP"]), Japanese);
-        assert_eq!(resolve("system", ["zh-Hans-TW"]), Simplified);
-        assert_eq!(resolve("system", ["zh-Hant-CN"]), Traditional);
-        assert_eq!(resolve("system", ["de", "fr"]), English);
+    fn unbundled_notification_has_an_english_fallback() {
+        assert!(super::unlock_alert().starts_with("Auto-unlock stopped"));
     }
 }

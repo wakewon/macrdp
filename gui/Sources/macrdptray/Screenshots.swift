@@ -107,14 +107,13 @@ extension ScreenshotRenderer {
             let previous = language.choice
             defer { language.preview(previous) }
             let cases: [(String, Language, Bool, Bool)] = [
-                ("welcome", .simplified, false, false),
-                ("permissions", .simplified, true, false),
-                ("permissions-dark", .simplified, true, true),
-                ("pending-restart", .simplified, true, false),
-                ("permissions-en", .english, true, true),
-                ("permissions-zh-Hant", .traditional, true, false),
-                ("permissions-ja", .japanese, true, false)
-            ]
+                ("welcome", .english, false, false),
+                ("permissions", .english, true, false),
+                ("pending-restart", .english, true, false)
+            ] + Language.allCases.filter { $0 != .system }.flatMap { option in
+                [("permissions-"+option.rawValue, option, true, false),
+                 ("permissions-dark-"+option.rawValue, option, true, true)]
+            }
             for (name, choice, active, dark) in cases {
                 language.preview(choice)
                 let model = SetupModel(controller: controller)
@@ -128,10 +127,10 @@ extension ScreenshotRenderer {
                 }
                 try save(SetupGuide(model: model), to: output.appendingPathComponent("setup-\(name).png"), dark: dark)
                 if name == "pending-restart" { continue }
-                if choice == .simplified && active {
+                if active && name != "permissions" {
                     try save(AboutView(loaded: true, pid: 42), to: output.appendingPathComponent("about-\(name).png"), dark: dark)
                 }
-                if active && (choice == .japanese || (choice == .simplified && !dark)) {
+                if active && name != "permissions" && !dark {
                     // Display uses only the sample draft, with no account checks or subprocesses.
                     let draft = SettingsModel(controller: controller, sample: sample)
                     draft.section = .display

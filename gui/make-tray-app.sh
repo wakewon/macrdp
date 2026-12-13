@@ -39,8 +39,6 @@ cat > "$STAGE/Contents/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
     <key>CFBundleDevelopmentRegion</key><string>en</string>
-    <key>CFBundleLocalizations</key>
-    <array><string>en</string><string>zh-Hans</string><string>zh-Hant</string><string>ja</string></array>
     <key>CFBundleName</key><string>macrdp Controller</string>
     <key>CFBundleDisplayName</key><string>macrdp Controller</string>
     <key>CFBundleIdentifier</key><string>$CONTROLLER_ID</string>
@@ -55,6 +53,7 @@ cat > "$STAGE/Contents/Info.plist" <<PLIST
 PLIST
 
 cp "$BIN" "$STAGE/Contents/MacOS/macrdptray"
+cp -R "$GUI_DIR/Sources/macrdptray/Localizations/"*.lproj "$STAGE/Contents/Resources/"
 chmod +x "$STAGE/Contents/MacOS/macrdptray"
 
 # App icon (optional): packaging/macrdpController.png or packaging/icon.png.
