@@ -13,8 +13,11 @@ final class LanguageTests: XCTestCase {
         settings.setPrimaryMode("none")
         XCTAssertFalse(settings.moveWindows)
         settings.setBool("MAIN_DISPLAY_WHILE_CONNECTED", true)
-        XCTAssertTrue(settings.windowMoveRequired)
+        XCTAssertFalse(settings.windowMoveRequired)
+        XCTAssertFalse(settings.moveWindows)
+        settings.moveWindowsBinding.wrappedValue = true
         XCTAssertTrue(settings.moveWindows)
+        settings.moveWindowsBinding.wrappedValue = false
         settings.setBool("MAIN_DISPLAY_WHILE_CONNECTED", false)
         XCTAssertFalse(settings.moveWindows)
         settings.moveWindowsBinding.wrappedValue = true

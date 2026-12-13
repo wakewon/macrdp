@@ -405,6 +405,7 @@ impl SharedDesktopSize {
 /// A resize hands the live desktop to the replacement stream.
 #[derive(Clone, Default)]
 pub struct SessionTracker {
+    pub follow_windows: bool,
     pub privacy: Option<Arc<crate::privacy::Privacy>>,
     // Only a fully protected desktop may cross a short transport gap.
     pub resumable: Arc<AtomicBool>,
@@ -1765,6 +1766,10 @@ impl CaptureDisplay {
                             tracing::info!(failed, "re-fitted shield windows after re-mode");
                         }
                     }
+                    let follow_windows = self
+                        .session_tracker
+                        .as_ref()
+                        .is_some_and(|t| t.follow_windows);
                     let session = self.virtual_display.as_ref().map(Arc::downgrade);
                     let captured_primary = self.captured_primary.clone();
                     let shielded_primary = self.shielded_primary.clone();
@@ -1807,13 +1812,21 @@ impl CaptureDisplay {
                         if session.as_ref().is_none_or(|s| s.strong_count() == 0) {
                             return;
                         }
-                        let first = crate::input::gather_windows_onto_display(vd_id);
+                        // Reassert protection even when window gathering is disabled.
+                        let gather = || {
+                            if follow_windows {
+                                crate::input::gather_windows_onto_display(vd_id)
+                            } else {
+                                0
+                            }
+                        };
+                        let first = gather();
                         reblank();
                         std::thread::sleep(std::time::Duration::from_millis(1000));
                         if session.as_ref().is_none_or(|s| s.strong_count() == 0) {
                             return;
                         }
-                        let second = crate::input::gather_windows_onto_display(vd_id);
+                        let second = gather();
                         reblank();
                         // One more after the relayout has fully settled, in case
                         // the second sweep's relayout also trails.
@@ -4625,7 +4638,7 @@ mod tests {
         tracker.leave();
         // Register after leave, which also wakes pending reconnects.
         let retired = tracker.released.notified();
-        crate::spawn_primary_overlay_watcher(tracker.clone(), false, false, None);
+        crate::spawn_primary_overlay_watcher(tracker.clone(), false, None);
         tokio::time::timeout(Duration::from_secs(8), retired)
             .await
             .expect("display retained after the reconnect window");
@@ -4649,7 +4662,7 @@ mod tests {
         assert!(!tracker.resumable.load(Ordering::SeqCst));
         drop(gate);
         // No replacement stream ever entered. Cleanup must still run.
-        crate::spawn_primary_overlay_watcher(tracker.clone(), false, false, None);
+        crate::spawn_primary_overlay_watcher(tracker.clone(), false, None);
         let next = tokio::time::timeout(Duration::from_secs(1), tracker.display_for_setup())
             .await
             .unwrap();
@@ -4706,7 +4719,7 @@ mod tests {
                 .await
                 .is_err()
         );
-        crate::spawn_primary_overlay_watcher(tracker.clone(), false, false, None);
+        crate::spawn_primary_overlay_watcher(tracker.clone(), false, None);
         let new = tokio::time::timeout(Duration::from_secs(2), tracker.display_for_setup())
             .await
             .expect("disconnect cleanup completed");

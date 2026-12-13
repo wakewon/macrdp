@@ -79,10 +79,10 @@ enum SettingsStrings {
             "転送する音声を AAC-LC で圧縮し、帯域使用量を PCM の約 1/11 に抑えます。AAC 非対応の場合は PCM を使用します。約 40〜50 ミリ秒の遅延が加わるため、初期設定はオフです。"),
 
         // Display
-        "Detach and remote main display mode move windows automatically.": Translation(
-            "断开物理屏或将远程屏幕设为主屏时，窗口会自动移到远程桌面。",
-            "中斷實體螢幕或將遠端螢幕設為主螢幕時，視窗會自動移至遠端桌面。",
-            "画面を切り離すか、リモート画面をメインにすると、ウインドウは自動で移動します。"),
+        "Detaching physical screens automatically moves windows to the remote display.": Translation(
+            "断开物理屏时，窗口会自动移到远程桌面。",
+            "中斷實體螢幕時，視窗會自動移至遠端桌面。",
+            "画面を切り離すと、ウインドウは自動でリモート画面に移動します。"),
         "Virtual display": Translation("虚拟屏", "虛擬顯示器", "仮想ディスプレイ"),
         "Headless virtual display": Translation("启用虚拟屏（无需外接显示器）", "啟用虛擬顯示器（無須連接實體螢幕）", "ヘッドレス仮想ディスプレイを使う"),
         "The display follows the client's size. Resolution is the fallback when resizing is disabled or the client supplies no size. All virtual displays are removed when the session ends, regardless of window and lock settings.": Translation(
@@ -102,10 +102,10 @@ enum SettingsStrings {
             "连接期间将远程屏幕设为主屏",
             "連線期間將遠端螢幕設為主螢幕",
             "接続中はリモート画面をメインにする"),
-        "The Dock, menu bar and new windows appear in the remote session. The Mac’s screen stays on as a second display. When the last client disconnects, the Mac’s screen becomes the main display again and windows return to it.": Translation(
-            "程序坞、菜单栏和新窗口显示在远程桌面，本机屏幕保持点亮并作为副屏。最后一个客户端断开后，本机屏幕恢复为主屏，窗口也会移回。",
-            "Dock、選單列和新視窗會顯示在遠端桌面，本機螢幕保持開啟並作為副螢幕。最後一個用戶端中斷連線後，本機螢幕恢復為主螢幕，視窗也會移回。",
-            "Dock、メニューバー、新しいウインドウがリモート画面に表示され、Mac の画面はサブとして点灯します。最後のクライアントが切断すると、Mac の画面がメインに戻り、ウインドウも戻ります。"),
+        "The Dock, menu bar and new windows appear remotely. Moving existing windows is optional. The Mac's screen stays on as a second display.": Translation(
+            "程序坞、菜单栏和新窗口显示在远程桌面。本机屏幕保持开启作为副屏，已有窗口是否移动可单独选择。",
+            "Dock、選單列和新視窗顯示在遠端桌面。本機螢幕保持開啟作為副螢幕，可另外選擇是否移動現有視窗。",
+            "Dock、メニューバー、新規ウインドウがリモートに表示されます。Mac の画面はサブとして残り、既存のウインドウの移動は別途選択できます。"),
         "Use all of the client's monitors (experimental)": Translation(
             "使用客户端的所有显示器（实验性）",
             "使用用戶端的所有顯示器（實驗性）",

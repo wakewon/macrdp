@@ -371,13 +371,13 @@ private struct DisplayTab: View {
                        isOn: model.moveWindowsBinding)
                     .disabled(!model.bool("VIRTUAL_DISPLAY") || model.windowMoveRequired)
                 Text(model.windowMoveRequired
-                    ? L("Detach and remote main display mode move windows automatically.")
+                    ? L("Detaching physical screens automatically moves windows to the remote display.")
                     : L("Gather windows on connect and return them to the Mac on disconnect. Even when off, macOS may move windows when the display disappears."))
                     .font(.caption).foregroundColor(.secondary)
                 Toggle(L("Make the remote display the main one while connected"),
                        isOn: model.boolBinding("MAIN_DISPLAY_WHILE_CONNECTED"))
                     .disabled(!model.bool("VIRTUAL_DISPLAY") || model.primaryMode != "none")
-                Text(L("The Dock, menu bar and new windows appear in the remote session. The Mac’s screen stays on as a second display. When the last client disconnects, the Mac’s screen becomes the main display again and windows return to it."))
+                Text(L("The Dock, menu bar and new windows appear remotely. Moving existing windows is optional. The Mac's screen stays on as a second display."))
                     .font(.caption).foregroundColor(.secondary)
                 Toggle(L("Use all of the client's monitors (experimental)"),
                        isOn: model.boolBinding("MULTI_MONITOR"))
