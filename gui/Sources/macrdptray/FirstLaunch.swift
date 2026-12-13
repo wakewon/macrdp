@@ -155,6 +155,7 @@ final class SetupModel: ObservableObject {
     private var nextCheck = Date.distantPast
     private var automaticGuide = false
     private var verifiedPID: Int?
+    private var applyingID: String?
     @Published private(set) var waitingForDisconnect = false
     var suppressed: Bool { UserDefaults.standard.bool(forKey: PermissionFlow.suppressKey) }
 
@@ -181,14 +182,13 @@ final class SetupModel: ObservableObject {
             if waitingForDisconnect != busy { waitingForDisconnect = busy }
             if busy { verifiedPID = nil; return }
             guard controller.agentState().pid == report.pid, store.read(pid: report.pid) == report else { return }
-            flow.attemptedRestart(pid: report.pid, now: now)
             verifiedPID = nil
-            let result = controller.run("/bin/launchctl", ["kickstart", "-k", controller.service])
-            if result.code != 0 { notice = .unavailable }
-            refreshAfterStart()
+            // The server owns the final decision, including the protected
+            // interval after the TCP connection is already gone.
+            request(.apply)
             return
         }
-        if granted && !needsRestart && !checkFailed && !apply {
+        if granted && !needsRestart && !checkFailed && !apply && report.captureRetryPending != true {
             if automaticGuide && controller.setupWindowController != nil {
                 showConnection()
             }
@@ -207,6 +207,9 @@ final class SetupModel: ObservableObject {
 
     var permissionHint: String? {
         if let note { return note }
+        if snapshot?.captureRetryPending == true {
+            return L("Screen Recording will be verified on the next connection.")
+        }
         if waitingForDisconnect && granted {
             return L("The server will restart after the remote session ends.")
         }
@@ -242,6 +245,7 @@ final class SetupModel: ObservableObject {
         if appURL != found { appURL = found }
         let status = store.read(pid: newPID)
         if snapshot != status {
+            if status?.restartNeeded != true { waitingForDisconnect = false }
             verifiedPID = nil
             snapshot = status
         }
@@ -263,6 +267,7 @@ final class SetupModel: ObservableObject {
         guard running, let snapshot, snapshot.pid == pid, !waiting else { return false }
         switch action {
         case .check: return true
+        case .apply: return snapshot.idleApply == true && granted && needsRestart && !checkFailed && snapshot.captureRetryPending != true
         case .screen: return !snapshot.screen && !checkFailed
         case .accessibility: return !snapshot.accessibility && !checkFailed
         }
@@ -272,12 +277,14 @@ final class SetupModel: ObservableObject {
         // "Ask Again" must always have a visible effect, including during
         // server-side throttling or after macOS stops showing system sheets.
         // Plain Recheck never opens Settings and never requests a permission.
-        defer { if action != .check { openPrivacy(action) } }
+        defer { if action.privacyURL != nil { openPrivacy(action) } }
         refresh()
         if action == .check && queue.deferCheckIfBusy() { return }
         guard canRequest(action) else { return }
         do {
             let id = try store.request(action, pid: pid)
+            applyingID = action == .apply ? id : nil
+            if action == .apply, let pid { flow.attemptedRestart(pid: pid, now: Date()) }
             queue.begin(id)
             notice = nil
             deadline = Date().addingTimeInterval(10)
@@ -290,7 +297,15 @@ final class SetupModel: ObservableObject {
     private func complete(_ id: String, timedOut: Bool = false) {
         guard queue.id == id else { return }
         let followUp = queue.finish(id)
-        if !timedOut && !checkFailed {
+        if applyingID == id {
+            applyingID = nil
+            verifiedPID = nil
+            if let pid {
+                flow.deferred(pid: pid)
+                waitingForDisconnect = snapshot?.restartDeferred == true
+            }
+            nextCheck = Date().addingTimeInterval(5)
+        } else if !timedOut && !checkFailed {
             verifiedPID = pid
             if nextCheck <= Date() { nextCheck = Date().addingTimeInterval(4) }
             DispatchQueue.main.async { [weak self] in self?.monitor() }

@@ -37,6 +37,8 @@ enum CommonStrings {
         "Allowed": Translation("已允许", "已允許", "許可済み"),
         "Allowed, restart required": Translation("已授权，待重启", "已授權，待重新啟動", "許可済み・要再起動"),
         "Restart required": Translation("需重启服务", "需重新啟動服務", "要再起動"),
+        "Screen Recording will be verified on the next connection.": Translation(
+            "将在下次连接时验证屏幕录制权限。", "將在下次連線時驗證螢幕錄製權限。", "次回の接続時に画面収録の権限を確認します。"),
         "Unconfirmed": Translation("未确认", "未確認", "確認できません"),
         "Needs access": Translation("待授权", "待授權", "許可が必要"),
         "Unchecked": Translation("未检查", "未檢查", "未確認"),

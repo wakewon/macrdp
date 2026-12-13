@@ -65,7 +65,7 @@ final class PermissionFlowTests: XCTestCase {
     private func report(_ pid: Int = 51, screen: Bool = true, input: Bool = true,
                         restart: Bool = false, failed: Bool = false) -> PermissionSnapshot {
         PermissionSnapshot(pid: pid, screen: screen, accessibility: input, checkedAt: 1,
-                           requestID: "", restartNeeded: restart, freshCheckFailed: failed)
+                           requestID: "", restartNeeded: restart, freshCheckFailed: failed, idleApply: true)
     }
 
     func testLaunchAndReopenDestination() {
@@ -94,12 +94,30 @@ final class PermissionFlowTests: XCTestCase {
         XCTAssertFalse(flow.shouldRestart(report(input: false, restart: true), now: now))
         XCTAssertFalse(flow.shouldRestart(report(failed: true), now: now))
         XCTAssertFalse(flow.shouldRestart(report(52), now: now))
-        XCTAssertTrue(flow.shouldRestart(report(), now: now))
+        // A live grant or successful capture clears the need to restart.
+        XCTAssertFalse(flow.shouldRestart(report(), now: now))
+        XCTAssertTrue(flow.shouldRestart(report(restart: true), now: now))
         flow.attemptedRestart(pid: 51, now: now)
         XCTAssertFalse(flow.shouldRestart(report(restart: true), now: now.addingTimeInterval(90)))
         XCTAssertFalse(flow.shouldRestart(report(52, restart: true), now: now))
         XCTAssertFalse(flow.shouldRestart(report(52), now: now.addingTimeInterval(90)))
         XCTAssertTrue(PermissionFlow().shouldRestart(report(restart: true), now: now))
+    }
+
+    func testRecoveryAndDeferredApplyDoNotForceRestart() {
+        var flow = PermissionFlow()
+        let now = Date()
+        var snapshot = report(restart: true)
+        snapshot.idleApply = nil
+        XCTAssertFalse(flow.shouldRestart(snapshot, now: now))
+        snapshot.idleApply = true
+        snapshot.captureRetryPending = true
+        XCTAssertFalse(flow.shouldRestart(snapshot, now: now))
+        snapshot.captureRetryPending = false
+        flow.attemptedRestart(pid: 51, now: now)
+        flow.deferred(pid: 51)
+        XCTAssertFalse(flow.shouldRestart(snapshot, now: now))
+        XCTAssertTrue(flow.shouldRestart(snapshot, now: now.addingTimeInterval(31)))
     }
 
     func testAutoRestartDefersForInboundConnectionsIncludingLocalTunnels() {

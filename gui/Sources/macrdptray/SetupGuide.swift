@@ -19,7 +19,9 @@ struct PermissionActions: View {
 
     @ViewBuilder private var status: some View {
         let granted = action == .screen ? model.snapshot?.screen : model.snapshot?.accessibility
-        if granted == true {
+        if action == .screen && model.snapshot?.captureRetryPending == true {
+            label(L("Unconfirmed"), "clock.fill", .orange)
+        } else if granted == true {
             if model.snapshot?.pendingRestart(action) == true {
                 label(L("Allowed, restart required"), "clock.fill", .orange)
             } else {
@@ -67,7 +69,7 @@ struct SetupGuide: View {
         if model.granted && model.needsRestart { return L("Restart required") }
         let report = model.snapshot
         let steps = [model.running,
-                     report?.screen == true && report?.pendingRestart(.screen) != true,
+                     report?.screen == true && report?.captureRetryPending != true && report?.pendingRestart(.screen) != true,
                      report?.accessibility == true && report?.pendingRestart(.accessibility) != true]
             .filter { $0 }.count
         return L("%@ of 3 complete", String(steps))
