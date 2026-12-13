@@ -398,21 +398,21 @@ private struct DisplayTab: View {
             }
             Section(L("Lock while away (experimental)")) {
                 let headless = model.primaryMode != "none"
-                Toggle(L("Lock the Mac when the last client disconnects"),
-                       isOn: model.boolBinding("LOCK_ON_DISCONNECT"))
-                    .disabled(!headless)
-                Toggle(L("Unlock it automatically when a client reconnects"),
-                       isOn: model.boolBinding("AUTO_UNLOCK"))
-                    .disabled(!headless)
                 if !headless {
                     Text(L("Needs one of the Detach/Blank modes above."))
                         .font(.caption).foregroundColor(.secondary)
-                } else if model.bool("LOCK_ON_DISCONNECT") && !model.bool("AUTO_UNLOCK") {
-                    Text(L("Without automatic unlock you'll need to be at the Mac to unlock it — a remote-only Mac would be unreachable once it locks."))
-                        .font(.caption).foregroundColor(.orange)
+                } else {
+                    Text(L("The Mac locks before local screens return, including when another client takes over. If the lock cannot be confirmed, the screens stay protected."))
+                    if model.primaryMode == "detach" {
+                        Text(L("Detach requires manual unlock for every new connection. Test remote password entry before leaving the Mac unattended."))
+                            .font(.caption).foregroundColor(.orange)
+                    } else {
+                        Toggle(L("Unlock it automatically when a client reconnects"),
+                               isOn: model.boolBinding("AUTO_UNLOCK"))
+                        Text(L("Automatic unlock types your account password into the shared Mac session. System shortcuts and secure input can bypass local input filtering."))
+                            .font(.caption).foregroundColor(.secondary)
+                    }
                 }
-                Text(L("The screen saver starts about 25 seconds after you disconnect. In Lock Screen settings, set “Require password after screen saver begins” to Immediately to lock the Mac. Automatic unlock enters your password on the lock screen. Anyone at the Mac can then access your desktop."))
-                    .font(.caption).foregroundColor(.secondary)
             }
         }
         .formStyle(.grouped)

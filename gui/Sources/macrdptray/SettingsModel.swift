@@ -118,10 +118,7 @@ final class SettingsModel: ObservableObject {
             }
             if draft["CAPTURE_PRIMARY"] == "1" { draft["CAPTURE_PRIMARY"] = "0" }
         }
-        // No headless mode => clear the lock/unlock pair. Both only run inside the
-        // headless session watcher, so without a mode the server ignores them
-        // (with a startup warning) and a stale ON would silently re-arm the moment
-        // a mode is picked again. `primaryMode` honors a legacy CAPTURE_PRIMARY=1.
+        // A stale automatic unlock must not re-arm on a later mode change.
         // The main-display switch is for plain virtual-display mode: the
         // headless modes do it themselves, and the server refuses both.
         if (draft["VIRTUAL_DISPLAY"] ?? "0") != "1" || primaryMode != "none" {
@@ -131,6 +128,10 @@ final class SettingsModel: ObservableObject {
         }
         if primaryMode == "none" {
             if draft["LOCK_ON_DISCONNECT"] == "1" { draft["LOCK_ON_DISCONNECT"] = "0" }
+        } else {
+            draft["LOCK_ON_DISCONNECT"] = "1"
+        }
+        if primaryMode == "none" || primaryMode == "detach" {
             if draft["AUTO_UNLOCK"] == "1" { draft["AUTO_UNLOCK"] = "0" }
         }
         // Multi-monitor only where the server accepts it: it refuses to start

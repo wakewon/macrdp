@@ -134,10 +134,10 @@ enum SettingsStrings {
             "中斷螢幕或顯示黑畫面時會自動啟用虛擬顯示器。「無法鎖定」模式會獨佔螢幕，期間無法鎖定 Mac。「可鎖定」模式以黑色視窗遮住螢幕，仍可鎖定 Mac。",
             "切り離しと黒画面では仮想ディスプレイが自動的に有効になります。「ロック不可」は画面を占有するため、使用中は Mac をロックできません。「ロック可」は黒いウインドウで画面を覆うため、ロックできます。"),
         "Lock while away (experimental)": Translation("离开时锁屏（实验性）", "離開時鎖定螢幕（實驗性）", "離席時にロック（試験中）"),
-        "Lock the Mac when the last client disconnects": Translation(
-            "最后一个客户端断开时锁定 Mac",
-            "最後一個用戶端中斷連線時鎖定 Mac",
-            "最後のクライアントの切断時に Mac をロック"),
+        "The Mac locks before local screens return, including when another client takes over. If the lock cannot be confirmed, the screens stay protected.": Translation(
+            "断开或被其他客户端接管时，Mac 会先锁定再恢复本地屏幕。无法确认锁定时，屏幕会继续受保护。",
+            "中斷連線或由其他用戶端接管時，Mac 會先鎖定再恢復本機螢幕。無法確認鎖定時，螢幕會繼續受到保護。",
+            "切断時や別のクライアントへの切り替え時には、Mac をロックしてから本体の画面を復帰させます。ロックを確認できない場合は画面の保護を続けます。"),
         "Unlock it automatically when a client reconnects": Translation(
             "客户端重新连接时自动解锁",
             "用戶端重新連線時自動解鎖",
@@ -146,14 +146,14 @@ enum SettingsStrings {
             "需要先在上方选择断开屏幕或黑屏。",
             "請先在上方選擇中斷螢幕或黑畫面。",
             "上で切り離しまたは黒画面を選択してください。"),
-        "Without automatic unlock you'll need to be at the Mac to unlock it — a remote-only Mac would be unreachable once it locks.": Translation(
-            "未开启自动解锁时，锁屏后只能在 Mac 前手动解锁。如果只能远程访问这台 Mac，锁屏后将无法再连接。",
-            "未開啟自動解鎖時，鎖定後只能在 Mac 前手動解鎖。若只能遠端存取這台 Mac，鎖定後將無法再連線。",
-            "自動解除がオフの場合、ロック後は Mac の前で解除する必要があります。リモートでしか操作できない Mac はロック後に使えなくなります。"),
-        "The screen saver starts about 25 seconds after you disconnect. In Lock Screen settings, set “Require password after screen saver begins” to Immediately to lock the Mac. Automatic unlock enters your password on the lock screen. Anyone at the Mac can then access your desktop.": Translation(
-            "断开约 25 秒后会启动屏幕保护程序。请在“锁定屏幕”中将启动屏幕保护程序后要求输入密码的时间设为“立即”，否则不会立即锁定。自动解锁会在锁屏界面输入账户密码。解锁后，任何在这台 Mac 前的人都能访问你的桌面。",
-            "中斷約 25 秒後會啟動螢幕保護程式。請在「鎖定畫面」中將啟動螢幕保護程式後要求輸入密碼的時間設為「立即」，否則不會立即鎖定。自動解鎖會在鎖定畫面輸入帳號密碼。解鎖後，任何在這台 Mac 前的人都能存取你的桌面。",
-            "切断から約 25 秒後にスクリーンセーバを開始します。確実にロックするには「ロック画面」でスクリーンセーバ開始後にパスワードを要求する時間を「すぐに」に設定してください。自動解除ではロック画面にパスワードを入力します。解除中は Mac の前にいる誰でもデスクトップを操作できます。"),
+        "Detach requires manual unlock for every new connection. Test remote password entry before leaving the Mac unattended.": Translation(
+            "断开物理屏幕模式下，每次新连接都需要手动解锁。离开 Mac 前，请先测试能否远程输入密码。",
+            "中斷實體螢幕模式下，每次新連線都需要手動解鎖。離開 Mac 前，請先測試能否遠端輸入密碼。",
+            "切り離しモードでは新しい接続ごとに手動でロックを解除します。Mac を離れる前にリモートでパスワードを入力できるか確認してください。"),
+        "Automatic unlock types your account password into the shared Mac session. System shortcuts and secure input can bypass local input filtering.": Translation(
+            "自动解锁会在共享的 Mac 会话中输入你的账户密码。系统快捷键和安全输入可能绕过本地输入过滤。",
+            "自動解鎖會在共用的 Mac 工作階段中輸入你的帳號密碼。系統快速鍵和安全輸入可能略過本機輸入過濾。",
+            "自動解除では共有中の Mac にアカウントのパスワードを入力します。システムのショートカットやセキュア入力は本体の入力制限を通過する場合があります。"),
 
         // Input
         "Keyboard": Translation("键盘", "鍵盤", "キーボード"),
