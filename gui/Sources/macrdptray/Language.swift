@@ -145,6 +145,7 @@ extension AppController {
     func observeAppearanceAndLanguage() {
         NotificationCenter.default.addObserver(self, selector: #selector(refreshLanguage(_:)),
                                                name: AppLanguage.changed, object: nil)
+        guard Bundle.main.url(forResource: "macrdp-icon", withExtension: "png") != nil else { return }
         appearanceObservation = NSApp.observe(\.effectiveAppearance, options: [.initial, .new]) { app, _ in
             let dark = app.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
             app.applicationIconImage = AdaptiveAppIcon.image(for: Bundle.main.bundleURL, dark: dark)

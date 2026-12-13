@@ -13,6 +13,10 @@ echo "==> app icon: $(basename "$source_png")"
 
 # Private/custom icons keep their own appearance and bypass our drawing code.
 if [[ "$source_png" != "$package/icon.png" ]]; then exit 0; fi
+# The paths in the renderer are specific to the original artwork. Someone
+# replacing the shared PNG should keep that artwork even at the same size.
+artwork="$(/usr/bin/shasum -a 256 "$source_png")"
+if [[ "${artwork%% *}" != "b44a74acdcd49fddf9902af3d432e62bca651c20173bb03267ac5cccfc658d9a" ]]; then exit 0; fi
 cp "$source_png" "$resources/macrdp-icon.png"
 
 # Icon Composer support starts with Xcode 26. Keep the legacy .icns and the
