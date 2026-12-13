@@ -407,6 +407,9 @@ impl SharedDesktopSize {
 /// A resize hands the live desktop to the replacement stream.
 #[derive(Clone, Default)]
 pub struct SessionTracker {
+    pub privacy: Option<Arc<crate::privacy::Privacy>>,
+    abort: Arc<Notify>,
+    aborted: Arc<AtomicBool>,
     pub count: Arc<AtomicUsize>,
     /// Notified whenever `count` changes. `tokio::sync::Notify` is
     /// edge-triggered; we wake one waiter per state transition, which
@@ -428,6 +431,14 @@ pub struct SessionTracker {
 const REACTIVATION_HOLD_MAX: Duration = Duration::from_secs(15);
 
 impl SessionTracker {
+    pub fn abort_private_session(&self) {
+        if !self.aborted.swap(true, Ordering::SeqCst) {
+            self.target.clear();
+            self.abort.notify_waiters();
+            tracing::error!("lost physical protection; stopping session");
+        }
+    }
+
     async fn display_for_setup(
         &self,
     ) -> tokio::sync::MutexGuard<'_, Option<crate::virtual_display::AttachedDisplays>> {
@@ -569,7 +580,16 @@ impl Drop for DisplayLease {
 #[async_trait::async_trait]
 impl RdpServerDisplayUpdates for CountedUpdates {
     async fn next_update(&mut self) -> ServerResult<Option<DisplayUpdate>> {
-        let update = self.inner.next_update().await;
+        let tracker = &self.lease.0;
+        let abort = tracker.abort.notified();
+        if tracker.aborted.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
+        let update = tokio::select! {
+            biased;
+            _=abort=>return Ok(None),
+            update=self.inner.next_update()=>update,
+        };
         // The server reactivates on a Resize and then drops this stream.
         if let Ok(Some(DisplayUpdate::Resize(_))) = &update {
             self.lease.0.hold_for_reactivation(REACTIVATION_HOLD_MAX);
@@ -1843,6 +1863,24 @@ impl CaptureDisplay {
         if !crate::permissions::screen_allowed() {
             return Err(anyhow::anyhow!(ScreenRecordingDenied));
         }
+        let session_tracker = self.session_tracker.clone();
+        let mut gate = match &session_tracker {
+            Some(t) => Some(t.display_for_setup().await),
+            None => None,
+        };
+        #[cfg(target_os = "macos")]
+        if gate.as_ref().is_some_and(|slot| slot.is_none())
+            && self
+                .session_tracker
+                .as_ref()
+                .and_then(|t| t.privacy.as_ref())
+                .is_some_and(|p| p.detach)
+        {
+            anyhow::ensure!(
+                crate::privacy::lock(),
+                "could not confirm console lock before waking displays"
+            );
+        }
         // With the displays asleep ScreenCaptureKit lists none, so wake them
         // first (only when asleep). The wait polls with thread::sleep; keep it
         // off the task that also carries input and audio.
@@ -1858,7 +1896,8 @@ impl CaptureDisplay {
 
         // IronRDP calls updates() after validation and size negotiation, and
         // again on a resize. Create once at the negotiated primary size.
-        let mut slot = tracker.display_for_setup().await;
+        let mut slot = gate.take().expect("virtual display gate");
+        let fresh = slot.is_none();
         if slot.is_none() {
             let primary = self
                 .session_layout
@@ -1880,6 +1919,7 @@ impl CaptureDisplay {
                 self.multi_monitor,
                 self.main_display_while_connected,
             )?);
+            tracker.aborted.store(false, Ordering::SeqCst);
             // The watcher takes the same lock. Even if setup fails or is
             // cancelled before a CountedUpdates exists it must free the set.
             tracker.notify.notify_one();
@@ -1905,6 +1945,15 @@ impl CaptureDisplay {
             if let Err(error) = vd.reanchor_as_main() {
                 tracing::warn!(%error, "re-anchoring --make-primary after a virtual resize failed");
             }
+        }
+        if let Some(privacy) = &tracker.privacy {
+            if fresh {
+                privacy.engage(displays.id()).await?;
+            }
+            anyhow::ensure!(
+                !tracker.aborted.load(Ordering::SeqCst),
+                "session protection failed"
+            );
         }
         let updates = setup.build_updates(width, height).await?;
         displays.ready();
@@ -4371,17 +4420,7 @@ mod tests {
                 .await
                 .is_err()
         );
-        crate::spawn_primary_overlay_watcher(
-            "plain",
-            tracker.clone(),
-            Arc::default(),
-            |_| Ok(()),
-            false,
-            None,
-            Arc::new(zeroize::Zeroizing::new(String::new())),
-            false,
-            None,
-        );
+        crate::spawn_primary_overlay_watcher(tracker.clone(), false, false, None);
         let new = tokio::time::timeout(Duration::from_secs(2), tracker.display_for_setup())
             .await
             .expect("disconnect cleanup completed");

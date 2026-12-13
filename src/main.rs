@@ -38,7 +38,6 @@ mod health;
 mod input;
 mod keyboard_layout;
 mod local_socket;
-mod lock_activity;
 mod logging;
 mod main_display;
 mod monitor_layout;
@@ -46,6 +45,7 @@ mod multi_monitor;
 mod multitransport;
 #[cfg(any(target_os = "macos", test))]
 mod permissions;
+mod privacy;
 #[cfg(any(target_os = "macos", test))]
 mod progressive;
 mod proxy_v2;
@@ -444,22 +444,12 @@ struct Args {
     #[arg(long)]
     main_display_while_connected: bool,
 
-    /// Lock the local macOS session when the last RDP client genuinely
-    /// disconnects (opt-in; only meaningful with --detach-primary/
-    /// --capture-primary/--shield-primary). Fires via `open
-    /// ScreenSaverEngine.app` after the existing disconnect-confirmation
-    /// grace PLUS an additional tunable safety buffer
-    /// (MACRDP_LOCK_ON_DISCONNECT_DELAY_MS / config
-    /// LOCK_ON_DISCONNECT_DELAY_MS, default ~25s total) to reduce — not
-    /// eliminate — the chance of locking mid a blank-recovery self-heal
-    /// reconnect. Only an actual password-required lock if the account has
-    /// "require password" set to Immediately; otherwise this just starts
-    /// the screensaver. Heuristic, not a guarantee; see
-    /// docs/known-quirks.md. Never fires on server shutdown/kill, only on a
-    /// genuine watcher-observed last-client-disconnect. macOS-only.
+    /// Compatibility flag. Headless sessions now always lock before
+    /// returning the Mac to local use, including during a takeover.
     #[arg(long)]
     lock_on_disconnect: bool,
 
+    /// Ignored in detach mode, which always requires manual unlock.
     /// EXPERIMENTAL, opt-in. Type the account password into the lock screen
     /// when an RDP client connects while the local session is locked — any
     /// lock, any cause (a --lock-on-disconnect lock, one set manually, or
@@ -975,23 +965,19 @@ struct Args {
     usb_spike: bool,
 }
 
-/// Prevent macOS from going to sleep, dimming/sleeping the display, idle-
-/// locking, or spinning down disks while macrdp is running. `caffeinate
-/// -w PID` exits automatically when the supplied PID exits, so there's
-/// nothing to clean up on shutdown.
+/// Keep the host reachable. A headless session owns its display assertion
+/// separately so the lock screen can sleep when no client is connected.
 #[cfg(target_os = "macos")]
-fn prevent_sleep() {
+fn prevent_sleep(flags: &str) -> Option<std::process::Child> {
     let pid = std::process::id().to_string();
-    let res = std::process::Command::new("/usr/bin/caffeinate")
-        .args(["-dimsu", "-w", &pid])
+    std::process::Command::new("/usr/bin/caffeinate")
+        .args([flags, "-w", &pid])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .spawn();
-    match res {
-        Ok(child) => info!(caffeinate_pid = child.id(), "preventing sleep / auto-lock"),
-        Err(e) => warn!("could not spawn caffeinate to prevent sleep: {e}"),
-    }
+        .spawn()
+        .map_err(|e| warn!("could not spawn caffeinate: {e}"))
+        .ok()
 }
 
 /// The largest message a client may send on a static channel. Without it a
@@ -1757,113 +1743,6 @@ fn restore_gather_windows(_display_id: u32) -> usize {
     0
 }
 
-/// Safety buffer after a real disconnect
-/// before `--lock-on-disconnect` actually locks the screen. Default chosen to
-/// clear the documented blank-recovery worst case (~12-15s drop-then-ARC-
-/// reconnect cycle, see docs/known-quirks.md) with real margin — a false-
-/// positive lock mid a legitimate self-heal is a worse outcome than staying
-/// unlocked a bit longer than strictly necessary after a genuine disconnect.
-/// Tunable via MACRDP_LOCK_ON_DISCONNECT_DELAY_MS / config
-/// LOCK_ON_DISCONNECT_DELAY_MS.
-const LOCK_ON_DISCONNECT_DELAY_DEFAULT_MS: u64 = 25_000; // Previously 22.5 s plus the 2.5 s overlay grace.
-
-fn parse_lock_on_disconnect_delay_ms(env_override: Option<&str>) -> u64 {
-    env_override
-        .and_then(|s| s.trim().parse::<u64>().ok())
-        .unwrap_or(LOCK_ON_DISCONNECT_DELAY_DEFAULT_MS)
-}
-
-fn lock_on_disconnect_delay_ms() -> u64 {
-    parse_lock_on_disconnect_delay_ms(
-        std::env::var("MACRDP_LOCK_ON_DISCONNECT_DELAY_MS")
-            .ok()
-            .as_deref(),
-    )
-}
-
-/// Lock the local macOS session by launching `ScreenSaverEngine.app`
-/// (no special TCC/entitlement needed beyond what `open` itself needs).
-/// **Note the older `CGSession -suspend` menu-extra trick documented widely
-/// online does NOT work here** — as of macOS 26 the `Menu Extras/User.menu`
-/// bundle that historically shipped `CGSession` no longer exists (confirmed
-/// live: only `AirPort.menu`/`VPN.menu`/etc. remain under `Menu Extras/`).
-/// `open -a ScreenSaverEngine` engages the screensaver, which macOS then
-/// treats as an actual password-required lock **only if the account has
-/// "require password" set to Immediately** (`sysadminctl -screenLock
-/// status`) — macrdp does not check or change that setting (changing
-/// security settings is out of scope), so this is a best-effort action: on
-/// an account configured with a delayed password requirement, this merely
-/// starts the screensaver rather than truly locking. Returns whether the
-/// launch command itself succeeded (best-effort — we can't independently
-/// confirm the screen actually locked, only that `open` didn't fail).
-#[cfg(target_os = "macos")]
-fn lock_session() -> bool {
-    const SCREEN_SAVER_ENGINE: &str = "/System/Library/CoreServices/ScreenSaverEngine.app";
-    if !std::path::Path::new(SCREEN_SAVER_ENGINE).exists() {
-        tracing::warn!(
-            path = SCREEN_SAVER_ENGINE,
-            "lock-on-disconnect: ScreenSaverEngine not found — cannot lock the screen"
-        );
-        return false;
-    }
-    match std::process::Command::new("/usr/bin/open")
-        .arg(SCREEN_SAVER_ENGINE)
-        .status()
-    {
-        Ok(status) if status.success() => true,
-        Ok(status) => {
-            tracing::warn!(
-                ?status,
-                "lock-on-disconnect: open ScreenSaverEngine.app exited non-zero"
-            );
-            false
-        }
-        Err(e) => {
-            tracing::warn!("lock-on-disconnect: failed to launch ScreenSaverEngine.app: {e}");
-            false
-        }
-    }
-}
-#[cfg(not(target_os = "macos"))]
-fn lock_session() -> bool {
-    false
-}
-
-/// Best-effort check of whether this account's "require password after
-/// sleep or screen saver begins" delay is set to Immediately —
-/// `--lock-on-disconnect`'s `open ScreenSaverEngine.app` is only a true,
-/// password-required lock under that setting; otherwise it just starts the
-/// screen saver, so the flag's name would silently overpromise. Returns
-/// `None` when the check itself couldn't be run (parse the output loosely
-/// rather than fail the whole startup over a diagnostic). macrdp
-/// deliberately does not check or change this setting on its own — see
-/// docs/known-quirks.md.
-#[cfg(target_os = "macos")]
-fn screen_lock_delay_is_immediate() -> Option<bool> {
-    let output = std::process::Command::new("/usr/sbin/sysadminctl")
-        .args(["-screenLock", "status"])
-        .output()
-        .ok()?;
-    // sysadminctl logs its answer to stderr via NSLog, e.g. "screenLock
-    // delay is immediate" or "screenLock delay is N seconds" — match
-    // loosely rather than parse a brittle exact format.
-    let text = String::from_utf8_lossy(&output.stdout).to_ascii_lowercase()
-        + &String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
-    if !output.status.success() || text.trim().is_empty() {
-        return None;
-    }
-    Some(text.contains("immediate"))
-}
-#[cfg(not(target_os = "macos"))]
-fn screen_lock_delay_is_immediate() -> Option<bool> {
-    None
-}
-
-/// Bumped on every disconnect edge that arms a `--lock-on-disconnect` lock, so
-/// a pending lock from an earlier disconnect stands down in favour of the
-/// latest one (which is timed from its own edge).
-static LOCK_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
 /// Total Return-keypress SUBMISSIONS sent while trying to auto-unlock the
 /// CURRENT lock cycle — reset to 0 the moment the screen is observed
 /// unlocked (a fresh lock cycle starts with a fresh budget) and on a
@@ -2302,378 +2181,151 @@ async fn install_overlay<T>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn spawn_primary_overlay_watcher<T: Send + 'static>(
-    label: &'static str,
+fn spawn_primary_overlay_watcher(
     tracker: capture::SessionTracker,
-    slot: Arc<std::sync::Mutex<Option<T>>>,
-    install: fn(u32) -> Result<T>,
-    // (--restore-windows-on-disconnect) When true, make windows follow the
-    // session: sweep them onto `physical_main_id` on real disconnect (so the
-    // Mac is usable locally) and auto-gather them onto the virtual display on
-    // reconnect (so the client sees them without Ctrl+Alt+G). No-op otherwise.
-    restore_windows: bool,
-    // (--lock-on-disconnect) Lock after a safety buffer on a genuine
-    // last-client-disconnect, holding it while a reconnect is still
-    // handshaking (see lock_activity). None = feature off.
-    lock_on_disconnect: Option<Arc<lock_activity::ConnectionActivity>>,
-    // (--auto-unlock) When true, try to unlock the local session on
-    // reconnect using the exact same validated credential used for RDP
-    // auth. A no-op if the screen isn't locked.
-    password: Arc<Zeroizing<String>>,
-    auto_unlock: bool,
-    // Run when a connection ends within the connect debounce, before its
-    // guard was installed. None: nothing to undo.
-    on_flap: Option<fn()>,
+    make_main: bool,
+    follow_windows: bool,
+    auto_unlock: Option<Arc<Zeroizing<String>>>,
 ) {
     tokio::spawn(async move {
         use std::sync::atomic::Ordering;
-        use std::time::{Duration, Instant};
-        // Minimum dwell time on the engaged state before honoring a
-        // re-attach. The WindowServer commits configure transactions
-        // asynchronously — a disable→enable cycle that races the
-        // first commit's propagation through SkyLight can be rejected
-        // with CGError 1001 by the second tx. Conservative for capture
-        // too where the API is synchronous; unifies the loop shape.
-        const ENGAGED_SETTLE: Duration = Duration::from_secs(3);
-        // mstsc's cert-trust handshake does a 0→1→0→1 flap within a
-        // few seconds. Waiting briefly before acting on a 0→≥1
-        // notification lets that bounce collapse to a no-op so we
-        // don't kick off a 10-second blocking install for a session
-        // that's already gone.
-        const CONNECT_DEBOUNCE: Duration = Duration::from_millis(750);
-        let mut was_zero = true;
-        let mut installed_at: Option<Instant> = None;
+        use std::time::Duration;
+        let mut connected = false;
+        let mut main = None;
+        let mut failures = 0;
         loop {
-            tracker.notify.notified().await;
-            // Setup, restore and release all use this gate. Never let an old
-            // disconnect release a display underneath a reactivation or reconnect.
-            // Drop the gate during the debounce so a new setup can run.
-            let wait = {
-                let displays = tracker.displays.lock().await;
-                if displays.is_none() {
-                    continue;
+            if connected && tracker.privacy.is_some() {
+                tokio::select! {
+                    _ = tracker.notify.notified() => {},
+                    _ = tokio::time::sleep(Duration::from_millis(350)) => {},
                 }
-                if tracker.count.load(Ordering::SeqCst) == 0 {
-                    installed_at.map(|t| ENGAGED_SETTLE.saturating_sub(t.elapsed()))
-                } else if was_zero && label != "plain" {
-                    Some(CONNECT_DEBOUNCE)
-                } else {
-                    None
-                }
-            };
-            if let Some(delay) = wait.filter(|d| !d.is_zero()) {
-                if was_zero {
-                    // Consume duplicate setup notifications without skipping
-                    // the debounce. A leave should release the display promptly.
-                    let until = tokio::time::Instant::now() + delay;
-                    while tracker.count.load(Ordering::SeqCst) > 0 {
-                        if tokio::time::timeout_at(until, tracker.notify.notified())
-                            .await
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
-                } else {
-                    tokio::time::sleep(delay).await;
-                }
+            } else {
+                tracker.notify.notified().await;
             }
             let mut displays = tracker.displays.lock().await;
             let Some(session) = displays.as_ref() else {
                 continue;
             };
-            let physical_main_id = session.physical_main;
-            let now_zero = tracker.count.load(Ordering::SeqCst) == 0;
-            match (was_zero, now_zero) {
-                (true, false) => {
-                    let vd_id = session.id();
-                    match install_overlay(label, install, vd_id).await {
-                        Ok(ovr) => {
-                            if matches!(label, "detach" | "capture") {
-                                installed_at = Some(Instant::now());
-                            }
-                            info!(label, "RDP client connected");
-                            *slot.lock().expect("overlay mutex poisoned") = Some(ovr);
-                            if tracker.count.load(Ordering::SeqCst) == 0 {
-                                // A slow engage can outlive its connection.
-                                // Handle its queued leave without gathering or unlocking.
-                                was_zero = false;
-                                continue;
-                            }
-                            // (--restore-windows-on-disconnect) Auto-gather any
-                            // windows stranded on the built-in panel (e.g. swept
-                            // there by a previous disconnect) onto the virtual
-                            // display the client now sees — the reconnect half of
-                            // "follow me". Off-thread; the install's reposition has
-                            // already settled, so the vd's live bounds are correct.
-                            if restore_windows {
-                                let vd_id = virtual_display::current_id(vd_id);
-                                std::thread::spawn(move || {
-                                    let moved = restore_gather_windows(vd_id);
-                                    if moved > 0 {
-                                        info!(
-                                            label,
-                                            moved,
-                                            display_id = vd_id,
-                                            "restore-windows: gathered windows onto the \
-                                             virtual display on connect"
-                                        );
-                                    }
-                                });
-                            }
-                            // Auto-unlock: if the screen happens to be locked
-                            // (for any reason — a lock-on-disconnect lock, one
-                            // set manually, or macOS's own idle policy), try to
-                            // unlock it now that a client is connected. No-op
-                            // instantly if it isn't locked. Off-thread so the
-                            // watcher loop isn't blocked by the settle delays
-                            // inside attempt_auto_unlock.
-                            if auto_unlock {
-                                let password = Arc::clone(&password);
-                                std::thread::spawn(move || {
-                                    use std::sync::atomic::Ordering as AtomicOrdering;
-                                    match attempt_auto_unlock(password.as_str()) {
-                                        AutoUnlockOutcome::NotLocked
-                                        | AutoUnlockOutcome::SkippedUnsafe => {}
-                                        AutoUnlockOutcome::Unlocked => {
-                                            info!(label, "auto-unlock: succeeded");
-                                        }
-                                        AutoUnlockOutcome::BudgetExhausted => {
-                                            // Fire the loud alert exactly once per lock
-                                            // cycle — a client that keeps reconnecting
-                                            // while still locked and out of budget would
-                                            // otherwise re-trigger it on every attempt.
-                                            if !AUTO_UNLOCK_GAVE_UP
-                                                .swap(true, AtomicOrdering::SeqCst)
-                                            {
-                                                error!(
-                                                    label,
-                                                    max = AUTO_UNLOCK_MAX_SUBMISSIONS,
-                                                    "auto-unlock: exhausted its submission \
+            if tracker.count.load(Ordering::SeqCst) == 0 {
+                let physical = session.physical_main;
+                let mut release = || {
+                    drop(displays.take());
+                };
+                if let Some(privacy) = &tracker.privacy {
+                    privacy.finish(release);
+                } else {
+                    if make_main && main.is_none() {
+                        main_display::restore();
+                    }
+                    drop(main.take());
+                    release();
+                }
+                if connected && follow_windows {
+                    restore_gather_windows(physical);
+                }
+                tracker.released.notify_waiters();
+                connected = false;
+                failures = 0;
+                let label = "detach";
+                if virtual_display::take_detach_reenable_failed() {
+                    if detach_restart_on_stuck(
+                        std::io::stdout().is_terminal(),
+                        std::env::var("MACRDP_DETACH_RESTART_ON_STUCK")
+                            .ok()
+                            .as_deref(),
+                    ) {
+                        warn!(
+                            label,
+                            "detach could not re-enable the built-in display \
+                                     (macOS won't do it in-process, #168) — exiting so \
+                                     launchd restarts a fresh process to restore it. \
+                                     Set MACRDP_DETACH_RESTART_ON_STUCK=0 to disable."
+                        );
+                        // Mirror the signal handler's cleanup before a
+                        // process::exit (which bypasses Drop): flush lazy-
+                        // paste state + unmount RDPDR NFS volumes. On this
+                        // disconnect edge the per-connection Drops have
+                        // usually already run, so these are near-no-ops —
+                        // but they keep the bounce as clean as the signal
+                        // path, and the startup reaper backstops anything
+                        // that slips through on the relaunch.
+                        #[cfg(target_os = "macos")]
+                        file_promise_lazy::shutdown_cleanup();
+                        rdpdr::shutdown_cleanup();
+                        std::process::exit(DETACH_STUCK_EXIT_CODE);
+                    } else {
+                        warn!(
+                            label,
+                            "detach could not re-enable the built-in display \
+                                     (#168) and restart-on-stuck is off — the panel \
+                                     stays dark until macrdp restarts (launchctl \
+                                     kickstart -k, or quit + relaunch)."
+                        );
+                    }
+                }
+
+                continue;
+            }
+            if !connected {
+                connected = true;
+                if make_main {
+                    main = main_display::Guard::install(session.id()).ok();
+                }
+                if follow_windows {
+                    restore_gather_windows(session.id());
+                }
+                // Serialize password entry with teardown. An old background
+                // worker must never unlock a newly locked desktop.
+                if let Some(password) = &auto_unlock {
+                    let label = "headless";
+                    use std::sync::atomic::Ordering as AtomicOrdering;
+                    match attempt_auto_unlock(password.as_str()) {
+                        AutoUnlockOutcome::NotLocked | AutoUnlockOutcome::SkippedUnsafe => {}
+                        AutoUnlockOutcome::Unlocked => {
+                            info!(label, "auto-unlock: succeeded");
+                        }
+                        AutoUnlockOutcome::BudgetExhausted => {
+                            // Fire the loud alert exactly once per lock
+                            // cycle — a client that keeps reconnecting
+                            // while still locked and out of budget would
+                            // otherwise re-trigger it on every attempt.
+                            if !AUTO_UNLOCK_GAVE_UP.swap(true, AtomicOrdering::SeqCst) {
+                                error!(
+                                    label,
+                                    max = AUTO_UNLOCK_MAX_SUBMISSIONS,
+                                    "auto-unlock: exhausted its submission \
                                                      budget for this lock without \
                                                      unlocking the screen — giving up \
                                                      until it's unlocked another way (or \
                                                      macrdp restarts), to avoid tripping \
                                                      macOS's password-retry lockout"
-                                                );
-                                                alert_auto_unlock_gave_up();
-                                            } else {
-                                                warn!(
-                                                    label,
-                                                    "auto-unlock: still locked and out of \
-                                                     submission budget for this lock"
-                                                );
-                                            }
-                                        }
-                                    }
-                                });
-                            }
-                        }
-                        Err(e) => warn!(
-                            label,
-                            "could not engage headless overlay on client connect: {e:#}"
-                        ),
-                    }
-                }
-                (_, true) => {
-                    // A failed setup or a client leaving during debounce may
-                    // have moved the displays but never installed its guard.
-                    if was_zero {
-                        if let Some(cleanup) = on_flap {
-                            cleanup();
-                        }
-                    }
-                    if let Some(ovr) = slot.lock().expect("overlay mutex poisoned").take() {
-                        // Drop runs the actual restore + emits its own
-                        // success/warn logs; don't claim a result here.
-                        drop(ovr);
-                        installed_at = None;
-                        info!(label, "last RDP client disconnected");
-
-                        // #168: on --detach-primary, macOS 26.x can't re-enable
-                        // the physical panel in-process — only process exit
-                        // reverts the CGS disable. If Drop just flagged that
-                        // failure, restart (under launchd) so the panel comes
-                        // back, rather than leaving it dark until the next manual
-                        // kickstart. Only DetachedPrimary::drop sets the flag, so
-                        // this is a guaranteed no-op for --capture-primary (and
-                        // off macOS, where the stub returns false). The take_*
-                        // read clears the flag.
-                        if virtual_display::take_detach_reenable_failed() {
-                            if detach_restart_on_stuck(
-                                std::io::stdout().is_terminal(),
-                                std::env::var("MACRDP_DETACH_RESTART_ON_STUCK")
-                                    .ok()
-                                    .as_deref(),
-                            ) {
-                                warn!(
-                                    label,
-                                    "detach could not re-enable the built-in display \
-                                     (macOS won't do it in-process, #168) — exiting so \
-                                     launchd restarts a fresh process to restore it. \
-                                     Set MACRDP_DETACH_RESTART_ON_STUCK=0 to disable."
                                 );
-                                // Mirror the signal handler's cleanup before a
-                                // process::exit (which bypasses Drop): flush lazy-
-                                // paste state + unmount RDPDR NFS volumes. On this
-                                // disconnect edge the per-connection Drops have
-                                // usually already run, so these are near-no-ops —
-                                // but they keep the bounce as clean as the signal
-                                // path, and the startup reaper backstops anything
-                                // that slips through on the relaunch.
-                                #[cfg(target_os = "macos")]
-                                file_promise_lazy::shutdown_cleanup();
-                                rdpdr::shutdown_cleanup();
-                                std::process::exit(DETACH_STUCK_EXIT_CODE);
+                                alert_auto_unlock_gave_up();
                             } else {
                                 warn!(
                                     label,
-                                    "detach could not re-enable the built-in display \
-                                     (#168) and restart-on-stuck is off — the panel \
-                                     stays dark until macrdp restarts (launchctl \
-                                     kickstart -k, or quit + relaunch)."
+                                    "auto-unlock: still locked and out of \
+                                                     submission budget for this lock"
                                 );
                             }
                         }
-                        // (--restore-windows-on-disconnect) Sweep windows off the
-                        // virtual display back onto the built-in panel so the Mac
-                        // is usable locally. MUST run AFTER `drop(ovr)` — that's
-                        // what restores the physical panel to main and repositions
-                        // the vd off (0,0); the gather reads each display's live
-                        // bounds. Off-thread so the watcher loop isn't blocked.
-                        if restore_windows {
-                            std::thread::spawn(move || {
-                                let moved = restore_gather_windows(physical_main_id);
-                                if moved > 0 {
-                                    info!(
-                                        label,
-                                        moved,
-                                        display_id = physical_main_id,
-                                        "restore-windows: swept windows back onto the \
-                                         built-in display on disconnect"
-                                    );
-                                }
-                            });
+                    }
+                }
+            }
+            if let Some(privacy) = &tracker.privacy {
+                match privacy.reconcile() {
+                    Ok(false) => failures = 0,
+                    result => {
+                        failures += 1;
+                        if let Err(error) = result {
+                            warn!(%error,"physical display check failed");
                         }
-                        // (--lock-on-disconnect) Allow enough time for blank
-                        // recovery (a full reconnect, up to ~12-15 s in the worst
-                        // case) — so this waits longer still and re-checks
-                        // `tracker.count` before actually locking, canceling if the
-                        // session came back. Off-thread so the watcher loop isn't
-                        // blocked; naturally abandoned (never fires) if the process
-                        // exits in the meantime (e.g. the #168 restart-on-stuck
-                        // path) — lock-on-disconnect only ever fires on a genuine
-                        // watcher-observed last-client-disconnect, never on server
-                        // shutdown/kill. Heuristic, not a guarantee — see
-                        // docs/known-quirks.md.
-                        if let Some(activity) = lock_on_disconnect.clone() {
-                            let tracker_for_lock = tracker.clone();
-                            // A later disconnect supersedes this one's pending
-                            // lock (it arms its own, timed from ITS edge).
-                            let generation = LOCK_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
-                            let disconnect_ms = activity.now_ms();
-                            std::thread::spawn(move || {
-                                let delay = Duration::from_millis(lock_on_disconnect_delay_ms());
-                                std::thread::sleep(delay);
-                                // A client reconnecting late in the buffer only
-                                // counts as live once FULLY connected (~10 s over
-                                // ZeroTier), so hold the lock while a reconnect
-                                // is still handshaking — capped, so a peer that
-                                // merely opens connections can only delay it.
-                                let due_ms = activity.now_ms();
-                                let mut holding = false;
-                                loop {
-                                    if LOCK_GENERATION.load(Ordering::SeqCst) != generation {
-                                        tracing::debug!(
-                                            label,
-                                            "lock-on-disconnect: superseded by a later disconnect"
-                                        );
-                                        return;
-                                    }
-                                    let live = tracker_for_lock.count.load(Ordering::SeqCst) > 0;
-                                    match activity.decide(live, disconnect_ms, due_ms) {
-                                        lock_activity::LockDecision::Skip => {
-                                            info!(
-                                                label,
-                                                "lock-on-disconnect: session came back during \
-                                                 the safety buffer — skipping lock (treating \
-                                                 as a delayed reconnect/self-heal)"
-                                            );
-                                            return;
-                                        }
-                                        lock_activity::LockDecision::Hold => {
-                                            if !holding {
-                                                info!(
-                                                    label,
-                                                    "lock-on-disconnect: a client is reconnecting — \
-                                                     holding the lock until it connects (capped)"
-                                                );
-                                                holding = true;
-                                            }
-                                            std::thread::sleep(Duration::from_millis(250));
-                                        }
-                                        lock_activity::LockDecision::Lock => break,
-                                    }
-                                }
-                                // Reset the auto-unlock submission budget/alert
-                                // latch HERE, not just on an observed unlock —
-                                // this is a point where the screen is USUALLY
-                                // unlocked (we're about to lock it), and it's
-                                // the fix for a real live-reproduced lockout:
-                                // if a prior auto-unlock attempt actually
-                                // succeeded but a too-tight detection window
-                                // (see RETURN_ATTEMPT_BUDGET above) missed the
-                                // `Some(false)` flip and reported a false
-                                // BudgetExhausted, nothing would otherwise ever
-                                // reset the shared budget — the NEXT lock
-                                // cycle would start pre-exhausted and refuse to
-                                // even attempt an unlock, indefinitely, on a
-                                // Mac nobody is physically at to recover.
-                                //
-                                // GATED on a CONFIRMED `Some(false)` read —
-                                // caught in review: an unconditional reset
-                                // assumed the screen is unlocked here without
-                                // checking, which breaks if it's actually
-                                // already locked (e.g. the account password
-                                // changed while macrdp kept running: RDP still
-                                // accepts the cached old password via NLA, but
-                                // auto-unlock keeps typing that same stale
-                                // password and genuinely fails every time).
-                                // Without the gate, every disconnect/reconnect
-                                // cycle would hand that genuinely-failing
-                                // attempt a fresh budget and burn 2 more real
-                                // PAM submissions against a lock that will
-                                // never clear — exactly the macOS
-                                // escalating-lockout risk the cap exists to
-                                // prevent. `Some(true)` (still locked) or
-                                // `None` (unknown) leaves the budget/latch
-                                // alone, so a persistently-wrong password
-                                // stays given-up rather than retrying forever.
-                                if virtual_display::screen_is_locked() == Some(false) {
-                                    use std::sync::atomic::Ordering as AtomicOrdering;
-                                    AUTO_UNLOCK_SUBMISSIONS.store(0, AtomicOrdering::SeqCst);
-                                    AUTO_UNLOCK_GAVE_UP.store(false, AtomicOrdering::SeqCst);
-                                }
-                                info!(label, "lock-on-disconnect: locking the local session");
-                                if !lock_session() {
-                                    warn!(
-                                        label,
-                                        "lock-on-disconnect: failed to lock the \
-                                         session (see warning above)"
-                                    );
-                                }
-                            });
+                        if failures >= 3 {
+                            tracker.abort_private_session();
                         }
                     }
-                    // All overlay guards above need their virtual display
-                    // alive to restore the physical panels. Release it last.
-                    drop(displays.take());
-                    tracker.released.notify_waiters();
                 }
-                _ => {}
             }
-            was_zero = now_zero;
         }
     });
 }
@@ -3153,11 +2805,6 @@ fn args_from_config(path: &Path) -> Result<Args> {
         // on disconnect (macOS 26.x won't do it in-process), restart under
         // launchd to restore it. Env-read at the disconnect edge.
         ("DETACH_RESTART_ON_STUCK", "MACRDP_DETACH_RESTART_ON_STUCK"),
-        // Safety-buffer delay (--lock-on-disconnect) before locking the screen. Env-read at the disconnect edge via lock_on_disconnect_delay_ms().
-        (
-            "LOCK_ON_DISCONNECT_DELAY_MS",
-            "MACRDP_LOCK_ON_DISCONNECT_DELAY_MS",
-        ),
         // --multi-monitor: the most monitors a mid-session layout may have
         // (CaptureDisplay::monitor_count).
         ("MULTI_MONITOR_MAX", "MACRDP_MULTI_MONITOR_MAX"),
@@ -3448,38 +3095,17 @@ async fn async_main() -> Result<()> {
              the headless session watcher); ignoring"
         );
     }
-    if args.lock_on_disconnect {
-        match screen_lock_delay_is_immediate() {
-            Some(false) => warn!(
-                "--lock-on-disconnect is set, but this account's \"require \
-                 password after sleep or screen saver begins\" delay is not \
-                 Immediately — `open ScreenSaverEngine.app` will start the \
-                 screen saver without actually requiring a password to get \
-                 back in, so the Mac won't really be locked. Set it with \
-                 System Settings, or `sudo sysadminctl -screenLock \
-                 immediate -password <password>`; macrdp does not change \
-                 this setting itself."
-            ),
-            Some(true) => {}
-            None => warn!(
-                "--lock-on-disconnect is set, but macrdp couldn't confirm \
-                 this account's screen-lock delay is Immediately (the \
-                 `sysadminctl -screenLock status` check failed) — if it \
-                 isn't, the Mac won't really be locked. See \
-                 docs/known-quirks.md."
-            ),
-        }
+    let headless = args.detach_primary || args.capture_primary || args.shield_primary;
+    if args.detach_primary && args.auto_unlock {
+        warn!("detach requires manual unlock; ignoring --auto-unlock");
     }
-
+    let mut session_tracker = capture::SessionTracker::default();
     // Shared slots so the signal handler and the session-transition
     // watcher can drop the display RAII guards before process::exit and
     // actually restore the user's setup. Populated later if the
     // corresponding flag is set.
     let primary_override: std::sync::Arc<
         std::sync::Mutex<Option<virtual_display::PrimaryOverride>>,
-    > = std::sync::Arc::new(std::sync::Mutex::new(None));
-    let detached_primary: std::sync::Arc<
-        std::sync::Mutex<Option<virtual_display::DetachedPrimary>>,
     > = std::sync::Arc::new(std::sync::Mutex::new(None));
     let captured_primary: std::sync::Arc<
         std::sync::Mutex<Option<virtual_display::CapturedPrimary>>,
@@ -3488,35 +3114,26 @@ async fn async_main() -> Result<()> {
         std::sync::Mutex<Option<virtual_display::ShieldedPrimary>>,
     > = std::sync::Arc::new(std::sync::Mutex::new(None));
 
-    // Install signal handling before anything touches ScreenCaptureKit. Once an
-    // SCK capture stream is live, macOS framework threads can leave the process
-    // unkillable by Ctrl-C; a forced exit on SIGINT/SIGTERM sidesteps that — and
-    // any other non-cooperative native threads — instead of relying on the
-    // tokio runtime to unwind cleanly.
-    //
-    // The display RAII guards (PrimaryOverride / DetachedPrimary) are
-    // dropped here first so the user's layout is restored before exit.
-    // Without this, Ctrl-C would leave the virtual display promoted or
-    // the built-in panel disabled until logout.
+    if headless {
+        session_tracker.privacy = Some(Arc::new(privacy::Privacy::new(
+            args.detach_primary,
+            args.capture_primary,
+            captured_primary.clone(),
+            shielded_primary.clone(),
+            !args.allow_sleep,
+        )));
+    }
+    let cleanup_tracker = session_tracker.clone();
     let cleanup_primary = primary_override.clone();
-    let cleanup_detach = detached_primary.clone();
-    let cleanup_capture = captured_primary.clone();
-    let cleanup_shield = shielded_primary.clone();
     tokio::spawn(async move {
         shutdown_signal().await;
         info!("shutdown signal received — exiting");
-        if let Some(ovr) = cleanup_detach.lock().expect("detach mutex poisoned").take() {
-            drop(ovr); // re-enables the built-in display
-        }
-        if let Some(ovr) = cleanup_capture
-            .lock()
-            .expect("capture mutex poisoned")
-            .take()
-        {
-            drop(ovr); // releases captured displays
-        }
-        if let Some(ovr) = cleanup_shield.lock().expect("shield mutex poisoned").take() {
-            drop(ovr); // lowers the shield windows
+        if let Some(privacy) = &cleanup_tracker.privacy {
+            let mut slot = cleanup_tracker.displays.lock().await;
+            cleanup_tracker.target.clear();
+            if slot.is_some() {
+                privacy.finish(|| drop(slot.take()));
+            }
         }
         if let Some(ovr) = cleanup_primary
             .lock()
@@ -3651,7 +3268,7 @@ async fn async_main() -> Result<()> {
     #[cfg(target_os = "macos")]
     {
         if !args.allow_sleep {
-            prevent_sleep();
+            let _ = prevent_sleep(if headless { "-ims" } else { "-dimsu" });
         }
         permissions::start();
     }
@@ -3684,89 +3301,15 @@ async fn async_main() -> Result<()> {
         Some(VdHidpiArg::On) => virtual_display::HidpiPolicy::On,
         Some(VdHidpiArg::Auto) => virtual_display::HidpiPolicy::Auto(client_scale_factor.clone()),
     };
-    let session_tracker = capture::SessionTracker::default();
-    let headless = args.detach_primary || args.capture_primary || args.shield_primary;
-    // (--lock-on-disconnect) Connection activity the pending lock consults so
-    // it doesn't fire under a reconnect's handshake. None when the flag is off.
-    let lock_activity = args
-        .lock_on_disconnect
-        .then(|| Arc::new(lock_activity::ConnectionActivity::default()));
-    // Auto-unlock is opt-in (--auto-unlock / config AUTO_UNLOCK=1), and
-    // additionally skipped entirely under --skip-auth, since in that mode
-    // `password` was never validated by PAM and isn't trustworthy to
-    // auto-type (see attempt_auto_unlock's docs).
-    let auto_unlock = args.auto_unlock && !args.skip_auth;
-    if args.auto_unlock && args.skip_auth {
-        warn!("--auto-unlock has no effect under --skip-auth; ignoring");
-    }
-    if args.detach_primary {
+    if args.virtual_display {
+        let auto_unlock = headless && !args.detach_primary && args.auto_unlock && !args.skip_auth;
         spawn_primary_overlay_watcher(
-            "detach",
             session_tracker.clone(),
-            detached_primary.clone(),
-            virtual_display::DetachedPrimary::install,
-            args.restore_windows_on_disconnect,
-            lock_activity.clone(),
-            Arc::clone(&password),
-            auto_unlock,
-            None,
+            args.main_display_while_connected,
+            args.restore_windows_on_disconnect || args.main_display_while_connected,
+            auto_unlock.then(|| Arc::clone(&password)),
         );
-    } else if args.capture_primary {
-        spawn_primary_overlay_watcher(
-            "capture",
-            session_tracker.clone(),
-            captured_primary.clone(),
-            virtual_display::CapturedPrimary::install,
-            args.restore_windows_on_disconnect,
-            lock_activity.clone(),
-            Arc::clone(&password),
-            auto_unlock,
-            None,
-        );
-    } else if args.shield_primary {
-        spawn_primary_overlay_watcher(
-            "shield",
-            session_tracker.clone(),
-            shielded_primary.clone(),
-            virtual_display::ShieldedPrimary::install,
-            args.restore_windows_on_disconnect,
-            lock_activity.clone(),
-            Arc::clone(&password),
-            auto_unlock,
-            None,
-        );
-    } else if args.main_display_while_connected {
-        spawn_primary_overlay_watcher(
-            "windows",
-            session_tracker.clone(),
-            Arc::new(std::sync::Mutex::new(None::<main_display::Guard>)),
-            main_display::Guard::install,
-            true,
-            None,
-            Arc::clone(&password),
-            false,
-            Some(main_display::restore),
-        );
-    } else if args.virtual_display {
-        fn no_overlay(_vd_id: u32) -> Result<()> {
-            Ok(())
-        }
-        spawn_primary_overlay_watcher(
-            if args.restore_windows_on_disconnect {
-                "windows"
-            } else {
-                "plain"
-            },
-            session_tracker.clone(),
-            Arc::new(std::sync::Mutex::new(None::<()>)),
-            no_overlay,
-            args.restore_windows_on_disconnect,
-            None,
-            Arc::clone(&password),
-            false,
-            None,
-        );
-        if args.make_primary && args.restore_windows_on_disconnect {
+        if args.make_primary && args.restore_windows_on_disconnect && !headless {
             warn!("--make-primary is ignored with --restore-windows-on-disconnect in plain mode");
         }
     }
@@ -3943,7 +3486,7 @@ async fn async_main() -> Result<()> {
     // instead of a silently-visible desktop at the moment a client arrives.
     // Held for the process lifetime; it also self-exits if we die.
     #[cfg(target_os = "macos")]
-    let _shield_helper = if args.shield_primary {
+    let _shield_helper = if headless {
         Some(spawn_shield_helper()?)
     } else {
         None
@@ -4196,8 +3739,6 @@ async fn async_main() -> Result<()> {
     // - auth hardening (Tier 1.2): per-IP rate-limit + lockout + audit log. On by
     //   default (MACRDP_CONN_GUARD=0 disables);
     // - an authenticated client keeps the displays awake ahead of its session;
-    // - with --lock-on-disconnect, reconnect activity, so a pending lock holds for
-    //   a client still handshaking;
     // - the client's keyboard-layout id, for the input handler to auto-select a
     //   matching non-US layout when --keyboard-layout is unset.
     // - the input-reset flag, so the input handler clears held modifiers and
@@ -4216,7 +3757,9 @@ async fn async_main() -> Result<()> {
             &relay_limit,
         ))));
     }
-    hooks.push(Box::new(display_awake::AwakeHook));
+    if !args.detach_primary {
+        hooks.push(Box::new(display_awake::AwakeHook));
+    }
     #[cfg(target_os = "macos")]
     if let Some(gfx) = gfx {
         // Abrupt disconnects can bypass the EGFX DVC close callback.
@@ -4224,9 +3767,6 @@ async fn async_main() -> Result<()> {
     }
     if args.virtual_display {
         hooks.push(Box::new(session_tracker));
-    }
-    if let Some(activity) = &lock_activity {
-        hooks.push(Box::new(lock_activity::ActivityHook(Arc::clone(activity))));
     }
     hooks.push(Box::new(conn_hooks::KeyboardLayoutHook(
         keyboard_layout_klid,
@@ -4597,32 +4137,6 @@ mod lock_on_disconnect_tests {
         assert!(
             super::helper_candidates(Path::new("/usr/local/bin/macrdp"), "macrdphud").is_empty()
         );
-    }
-
-    use super::{parse_lock_on_disconnect_delay_ms, LOCK_ON_DISCONNECT_DELAY_DEFAULT_MS};
-
-    #[test]
-    fn defaults_when_unset_or_garbage() {
-        assert_eq!(
-            parse_lock_on_disconnect_delay_ms(None),
-            LOCK_ON_DISCONNECT_DELAY_DEFAULT_MS
-        );
-        assert_eq!(
-            parse_lock_on_disconnect_delay_ms(Some("not-a-number")),
-            LOCK_ON_DISCONNECT_DELAY_DEFAULT_MS
-        );
-        assert_eq!(
-            parse_lock_on_disconnect_delay_ms(Some("")),
-            LOCK_ON_DISCONNECT_DELAY_DEFAULT_MS
-        );
-    }
-
-    #[test]
-    fn honors_a_valid_override() {
-        assert_eq!(parse_lock_on_disconnect_delay_ms(Some("5000")), 5000);
-        // Surrounding whitespace tolerated (matches env_u64 elsewhere).
-        assert_eq!(parse_lock_on_disconnect_delay_ms(Some(" 100 ")), 100);
-        assert_eq!(parse_lock_on_disconnect_delay_ms(Some("0")), 0);
     }
 
     #[test]

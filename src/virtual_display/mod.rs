@@ -11,6 +11,8 @@
 
 #[cfg(target_os = "macos")]
 mod private_api;
+#[cfg(target_os = "macos")]
+pub(crate) use private_api::request_lock;
 mod session;
 pub use session::{AttachedDisplays, DisplayTarget};
 
@@ -1522,53 +1524,50 @@ mod macos {
                 vd_bounds.origin.x.round() as i32,
                 vd_bounds.origin.y.round() as i32,
             );
-            let vd_width = vd_bounds.size.width.round() as i32;
+            let mut guard = Self {
+                virtual_id: virtual_display_id,
+                virtual_old_origin,
+                detached: Vec::new(),
+                enabler,
+            };
+            guard.reconcile()?;
+            Ok(guard)
+        }
 
-            // Discover the displays that need detaching. The normal case is
-            // "everything active that isn't the virtual display." Recovery
-            // case: a previous DetachedPrimary::drop on this session may have
-            // failed to re-enable a physical display, leaving it online but
-            // inactive — those won't show up in active_displays. Fall back to
-            // online_displays so the reconnect path can pick up that stale
-            // disabled set and retry, rather than wedging until logout.
+        /// This mode is mutually exclusive with multi-monitor. Always use
+        /// the live id after a wake. Never disable the last working screen.
+        pub fn reconcile(&mut self) -> Result<bool> {
+            let virtual_display_id = super::current_id(self.virtual_id);
             let actives = CGDisplay::active_displays()
                 .map_err(|e| anyhow!("CGGetActiveDisplayList: CGError {e}"))?;
-            let mut detached: Vec<(u32, (i32, i32))> = actives
-                .iter()
-                .copied()
-                .filter(|id| *id != virtual_display_id)
+            let ids = super::detach_targets(virtual_display_id, &actives)
+                .ok_or_else(|| anyhow!("virtual display is not active"))?;
+            if ids.is_empty() {
+                return Ok(false);
+            }
+            let vd = CGDisplay::new(virtual_display_id);
+            let vd_width = vd.bounds().size.width.round() as i32;
+            let detached: Vec<_> = ids
+                .into_iter()
                 .map(|id| {
                     let b = CGDisplay::new(id).bounds();
                     (id, (b.origin.x.round() as i32, b.origin.y.round() as i32))
                 })
                 .collect();
-            if detached.is_empty() {
-                let online = online_displays()
-                    .map_err(|e| anyhow!("CGGetOnlineDisplayList: CGError {e}"))?;
-                let stuck: Vec<u32> = online
-                    .into_iter()
-                    .filter(|id| *id != virtual_display_id && !actives.contains(id))
-                    .collect();
-                if !stuck.is_empty() {
-                    tracing::warn!(
-                        stuck_count = stuck.len(),
-                        "found online-but-inactive physical displays — a previous \
-                         restore left them disabled; treating as already-detached"
-                    );
-                    // No reliable way to recover their original origin (the
-                    // disabled state hides their pre-detach bounds). (0, 0)
-                    // is the conventional "back to primary" target so Drop
-                    // at least won't park them somewhere weirder.
-                    detached = stuck.into_iter().map(|id| (id, (0, 0))).collect();
-                }
-            }
-            if detached.is_empty() {
-                return Err(anyhow!(
-                    "no physical display to detach — the virtual display is the \
-                     only active one already"
-                ));
-            }
+            super::remember_origins(&mut self.detached, &detached);
+            crate::shield::show(&[virtual_display_id])?;
+            self.disable(vd, vd_width, virtual_display_id, &detached)?;
+            tracing::info!(count = detached.len(), "detached active physical displays");
+            Ok(true)
+        }
 
+        fn disable(
+            &self,
+            vd: CGDisplay,
+            vd_width: i32,
+            virtual_display_id: u32,
+            detached: &[(u32, (i32, i32))],
+        ) -> Result<()> {
             // Any CGDisplay handle works for begin/complete; the config is global.
             let any = CGDisplay::new(virtual_display_id);
 
@@ -1583,7 +1582,7 @@ mod macos {
             vd.configure_display_origin(&config, 0, 0)
                 .map_err(|e| anyhow!("CGConfigureDisplayOrigin(vd, 0, 0): CGError {e}"))?;
             let mut x_off = vd_width;
-            for (id, _) in &detached {
+            for (id, _) in detached {
                 let d = CGDisplay::new(*id);
                 if d.is_active() {
                     d.configure_display_origin(&config, x_off, 0).map_err(|e| {
@@ -1604,25 +1603,15 @@ mod macos {
             let config = any
                 .begin_configuration()
                 .map_err(|e| anyhow!("CGBeginDisplayConfiguration (disable-tx): CGError {e}"))?;
-            for (id, _) in &detached {
+            for (id, _) in detached {
                 if CGDisplay::new(*id).is_active() {
-                    enabler.set(config, *id, false)?;
+                    self.enabler.set(config, *id, false)?;
                 }
             }
             any.complete_configuration(&config, CGConfigureOption::ConfigureForAppOnly)
                 .map_err(|e| anyhow!("CGCompleteDisplayConfiguration (disable-tx): CGError {e}"))?;
 
-            tracing::info!(
-                detached_count = detached.len(),
-                "physical displays detached"
-            );
-
-            Ok(Self {
-                virtual_id: virtual_display_id,
-                virtual_old_origin,
-                detached,
-                enabler,
-            })
+            Ok(())
         }
     }
 
@@ -1632,6 +1621,9 @@ mod macos {
                 detached_count = self.detached.len(),
                 "DetachedPrimary::drop running — re-enabling physical displays"
             );
+            if self.detached.is_empty() {
+                return;
+            }
             // A reconfiguration while the displays sleep fails with CGError
             // 1014. Start waking them without waiting: this runs on the
             // session watcher, and the re-enable below retries with a backoff.
@@ -3367,4 +3359,33 @@ mod tests {
         assert_eq!(current_id(90_021), 90_023);
         assert_eq!(current_id(90_023), 90_023);
     }
+}
+
+fn detach_targets(id: u32, active: &[u32]) -> Option<Vec<u32>> {
+    (id != 0 && active.contains(&id)).then(|| {
+        active
+            .iter()
+            .copied()
+            .filter(|other| *other != id)
+            .collect()
+    })
+}
+
+fn remember_origins(saved: &mut Vec<(u32, (i32, i32))>, batch: &[(u32, (i32, i32))]) {
+    for &(id, origin) in batch {
+        if !saved.iter().any(|(seen, _)| *seen == id) {
+            saved.push((id, origin));
+        }
+    }
+}
+
+#[test]
+fn detach_follows_wake_and_preserves_first_origins() {
+    assert_eq!(detach_targets(9, &[9]), Some(vec![]));
+    assert_eq!(detach_targets(9, &[2, 9]), Some(vec![2]));
+    assert_eq!(detach_targets(9, &[9, 3, 2]), Some(vec![3, 2]));
+    assert_eq!(detach_targets(9, &[2, 3]), None);
+    let mut saved = vec![(2, (-800, 0))];
+    remember_origins(&mut saved, &[(2, (1920, 0)), (3, (0, 0))]);
+    assert_eq!(saved, vec![(2, (-800, 0)), (3, (0, 0))]);
 }
