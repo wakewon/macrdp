@@ -86,7 +86,10 @@ impl ActivityHook {
         let Ok(slot) = tracker.displays.try_lock() else {
             return;
         };
-        if slot.is_none() && tracker.count.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+        if slot.is_none()
+            && tracker.parked.lock().unwrap().is_none()
+            && tracker.count.load(std::sync::atomic::Ordering::SeqCst) == 0
+        {
             apply();
         }
     }
@@ -130,6 +133,13 @@ mod tests {
                 Some(crate::virtual_display::AttachedDisplays::stub());
             hook.when_idle(&tracker, blocked);
             drop(tracker.displays.try_lock().unwrap().take());
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            *tracker.parked.lock().unwrap() =
+                Some(crate::virtual_display::AttachedDisplays::stub());
+            hook.when_idle(&tracker, blocked);
+            drop(tracker.parked.lock().unwrap().take());
         }
         let cleanup = tracker.displays.try_lock().unwrap();
         hook.when_idle(&tracker, blocked);
