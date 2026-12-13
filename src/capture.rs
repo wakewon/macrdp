@@ -4155,11 +4155,10 @@ pub(crate) mod macos {
                         }
                         Err(e) => {
                             tracing::warn!(error = ?e, "EGFX submit_bgra failed");
-                            // A client that received CapabilitiesConfirm can
-                            // disconnect on a legacy update (Windows App for
-                            // Android). A transient encode error cannot switch
-                            // the protocol underneath a live pipeline.
-                            if gfx.pipeline_ready() {
+                            // Windows App for Android can disconnect on a bitmap
+                            // after Progressive confirmation. Keep the usual
+                            // bitmap fallback for VideoToolbox failures.
+                            if gfx.progressive_active() {
                                 self.legacy.reset(&self.stream);
                                 continue;
                             }

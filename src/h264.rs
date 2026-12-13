@@ -4269,6 +4269,16 @@ impl Gfx {
         ctx.need_keyframe
     }
 
+    /// A confirmed non-AVC pipeline uses Progressive, even before the
+    /// first frame creates its output worker.
+    pub(crate) fn progressive_active(&self) -> bool {
+        self.ctx
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|ctx| ctx.is_ready && !ctx.client_supports_avc)
+    }
+
     /// Whether this connection's graphics pipeline is up.
     pub(crate) fn pipeline_ready(&self) -> bool {
         self.ctx
@@ -8823,6 +8833,7 @@ mod tests {
         assert!(handler.accept_capabilities(&avc_ready()));
         handler.on_ready(&avc_ready());
         assert!(gfx.pipeline_ready());
+        assert!(!gfx.progressive_active());
         assert!(!gfx.pipeline_pending());
 
         // A client without AVC420 is declined before `on_ready`: upstream then
@@ -8862,8 +8873,10 @@ mod tests {
         assert!(!handler.accept_capabilities(&older));
         assert!(!gfx.pipeline_ready());
         assert!(handler.accept_capabilities(&supported));
+        assert!(!gfx.progressive_active());
         handler.on_ready(&supported);
         assert!(gfx.pipeline_ready());
+        assert!(gfx.progressive_active());
         assert!(gfx.progressive_repaint_pending(false));
     }
 
