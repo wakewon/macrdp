@@ -30,6 +30,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     required init?(coder: NSCoder) { fatalError("not supported") }
 
     func show() {
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
@@ -610,25 +611,20 @@ private struct PermissionSummary: View {
             HStack {
                 Button(L("Setup Guide…")) { model.controller.showSetupGuide() }
                 Spacer()
-                if model.running && model.needsRestart {
+                if model.running && model.needsRestart && model.granted {
                     Button(L("Restart Server…")) { model.restart() }
                 }
                 Button(L("Refresh status")) { model.request(.check) }
                     .disabled(!model.canRequest(.check))
             }
+            GuidePreference()
             Text(hint).font(.caption).foregroundColor(.secondary)
         }
         .onAppear { model.request(.check) }
     }
 
     private var hint: String {
-        if let note = model.note { return note }
-        if model.waiting { return L("Waiting for the server to check access…") }
-        if model.needsRestart {
-            return model.granted
-                ? L("Restart to apply changed permissions. This disconnects active clients.")
-                : L("Turn on both permissions, then restart once. Active clients will disconnect.")
-        }
+        if let hint = model.permissionHint { return hint }
         return L("The server reports its own permissions. Use the setup guide to add macrdp.app.")
     }
 

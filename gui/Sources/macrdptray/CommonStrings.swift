@@ -53,14 +53,16 @@ enum CommonStrings {
         "Open Screen Recording settings": Translation("打开屏幕录制设置", "開啟螢幕錄製設定", "画面収録の設定を開く"),
         "Open Accessibility settings": Translation("打开辅助功能设置", "開啟輔助使用設定", "アクセシビリティの設定を開く"),
         "Waiting for the server to check access…": Translation("正在等待服务端确认权限…", "正在等候伺服器確認權限…", "サーバで権限を確認しています…"),
-        "Turn on both permissions, then restart once. Active clients will disconnect.": Translation("请确认两项权限都已开启，然后重启一次服务。重启会断开当前连接。", "請確認兩項權限都已開啟，然後重新啟動一次服務。重新啟動會中斷目前的連線。", "両方の権限を許可した後、サーバを再起動してください。現在の接続は切断されます。"),
-        "Restart to apply changed permissions. This disconnects active clients.": Translation("权限已更改。重启服务后生效，当前远程连接会断开。", "權限已變更。重新啟動服務後生效，目前的遠端連線將會中斷。", "権限の変更を反映するにはサーバを再起動してください。現在の接続は切断されます。"),
+        "Don’t show the setup guide automatically": Translation(
+            "不再自动弹出「开始使用」", "不再自動顯示「開始使用」", "設定ガイドを自動で表示しない"),
+        "The server will restart after the remote session ends.": Translation(
+            "远程会话结束后，服务会自动重启。", "遠端工作階段結束後，服務會自動重新啟動。", "リモートセッションの終了後にサーバが自動で再起動します。"),
+        "The server will restart automatically to apply access.": Translation(
+            "服务将自动重启，让新权限生效。", "服務將自動重新啟動，讓新權限生效。", "権限を反映するためサーバが自動で再起動します。"),
+        "Enable both permissions in System Settings. The server will restart automatically.": Translation(
+            "请在系统设置中开启两项权限。全部开启后，服务会自动重启。", "請在系統設定中開啟兩項權限。全部開啟後，服務會自動重新啟動。", "システム設定で両方の権限を許可すると、サーバが自動で再起動します。"),
         "Permissions are ready. Review the address and network access in Connection settings.": Translation("权限已就绪。请在连接设置中确认访问地址和网络范围。", "權限已就緒。請在連線設定中確認位址和網路存取範圍。", "権限の設定が完了しました。接続設定でアドレスとネットワークの範囲を確認してください。"),
         "Waiting for a permission report. For older servers, check System Settings.": Translation("等待服务端报告权限。旧版服务请在系统设置中确认。", "正在等候伺服器回報權限。若使用舊版服務，請在系統設定中確認。", "サーバの権限情報を待っています。旧バージョンではシステム設定で確認してください。"),
-        "macOS may only show the first prompt. Enable macrdp in System Settings, then click Recheck.": Translation(
-            "macOS 可能只在首次请求时弹窗。请在系统设置中允许 macrdp，然后点「重新检查」。",
-            "macOS 可能只在首次要求時顯示提示。請在系統設定中允許 macrdp，然後按「重新檢查」。",
-            "macOS の確認画面は初回のみの場合があります。システム設定で macrdp を許可し、「再確認」をクリックしてください。"),
         "Start the server to check access. Network access stays off by default.": Translation("启动服务后可检查权限。向导不会自动开启网络访问。", "啟動服務後可檢查權限。指南不會自動開啟網路存取。", "サーバを起動すると権限を確認できます。ネットワークからの接続は自動で許可されません。"),
         "Allow access to this Mac": Translation("允许 macrdp 访问这台 Mac", "允許 macrdp 取用這台 Mac", "この Mac へのアクセスを許可"),
         "Recheck": Translation("重新检查", "重新檢查", "再確認"),

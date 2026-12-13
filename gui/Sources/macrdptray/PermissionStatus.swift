@@ -114,3 +114,43 @@ struct PermissionStore {
         return id
     }
 }
+
+/// One reminder per missing-grant episode. Suppression only controls windows,
+/// never permission checks or applying newly granted access.
+struct PermissionFlow {
+    static let suppressKey = "suppressAutomaticSetupGuide"
+    enum Destination { case guide, connection }
+    private var missingPID: Int?
+    private var attemptedPID: Int?
+    private var lastAttempt = Date.distantPast
+    private var reminded = false
+
+    static func destination(firstUse: Bool, report: PermissionSnapshot?, suppressed: Bool) -> Destination {
+        let missing = report.map { $0.freshCheckFailed != true && (!$0.screen || !$0.accessibility) } ?? false
+        return !suppressed && (firstUse || missing) ? .guide : .connection
+    }
+
+    mutating func observe(_ report: PermissionSnapshot, suppressed: Bool) -> Bool {
+        guard report.freshCheckFailed != true else { return false }
+        if report.screen && report.accessibility {
+            reminded = false
+            return false
+        }
+        missingPID = report.pid
+        guard !suppressed && !reminded else { return false }
+        reminded = true
+        return true
+    }
+
+    func shouldRestart(_ report: PermissionSnapshot, now: Date) -> Bool {
+        report.freshCheckFailed != true && report.screen && report.accessibility &&
+            (report.restartNeeded || missingPID == report.pid) &&
+            attemptedPID != report.pid && now.timeIntervalSince(lastAttempt) >= 30
+    }
+
+    mutating func attemptedRestart(pid: Int, now: Date) {
+        attemptedPID = pid
+        missingPID = nil
+        lastAttempt = now
+    }
+}

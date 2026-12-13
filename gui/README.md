@@ -62,7 +62,7 @@ server application's file URL.
 ## Preview setup guide
 
 Copy both preview apps to `/Applications` and open **macrdpController**.
-The guide opens once on a fresh installation. To reopen it after an upgrade
+The guide opens on first use or when permissions are missing. With both grants, opening the controller shows Connection settings. Disable automatic reminders in the guide or Advanced → Permissions. To reopen it after an upgrade
 or after choosing **Later**, choose **Setup Guide…** from the display icon in
 the menu bar. Click **Start Server** for the initial setup.
 
@@ -78,7 +78,9 @@ Use **Open Settings** for Screen Recording and Accessibility. Drag the guide's
 `--permission-probe` mode. It calls the screen and accessibility preflight
 APIs and exits before initializing the listener, Keychain or capture.
 A grant seen only by a new process appears as **Allowed, restart required**.
-Only a deliberate restart can disconnect a session. **Ask Again** requests
+While the controller runs it rechecks grants, even if reminders are disabled.
+It restarts the running agent when both grants are confirmed, waiting for
+active connections to end first. A stopped agent stays stopped. **Ask Again** requests
 one missing permission and opens the corresponding System Settings pane
 even after macOS stops showing its consent dialog. **Restart Server…**
 disconnects active clients. An ad-hoc rebuild may need fresh grants.

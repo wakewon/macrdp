@@ -50,6 +50,14 @@ struct PermissionActions: View {
     }
 }
 
+struct GuidePreference: View {
+    @AppStorage(PermissionFlow.suppressKey) private var suppressed = false
+    var body: some View {
+        Toggle(L("Don’t show the setup guide automatically"), isOn: $suppressed)
+            .toggleStyle(.checkbox)
+    }
+}
+
 /// One page so the user can see which app to drag while either pane is open.
 struct SetupGuide: View {
     @ObservedObject var model: SetupModel
@@ -178,23 +186,14 @@ struct SetupGuide: View {
     }
 
     private var hint: String {
-        if let note = model.note { return note }
-        if model.waiting { return L("Waiting for the server to check access…") }
-        if model.needsRestart {
-            if !model.granted {
-                return L("Turn on both permissions, then restart once. Active clients will disconnect.")
-            }
-            return L("Restart to apply changed permissions. This disconnects active clients.")
-        }
+        if let hint = model.permissionHint { return hint }
         if model.granted {
             return L("Permissions are ready. Review the address and network access in Connection settings.")
         }
         if model.running && model.snapshot == nil {
             return L("Waiting for a permission report. For older servers, check System Settings.")
         }
-        return model.running
-            ? L("macOS may only show the first prompt. Enable macrdp in System Settings, then click Recheck.")
-            : L("Start the server to check access. Network access stays off by default.")
+        return L("Start the server to check access. Network access stays off by default.")
     }
 
     var body: some View {
@@ -222,10 +221,11 @@ struct SetupGuide: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(minHeight: 34, alignment: .topLeading)
             }
+            GuidePreference()
             HStack {
                 Button(L("Connection Settings…")) { model.showConnection() }
                 Spacer()
-                if model.running && (model.needsRestart || !model.granted) {
+                if model.running && (model.checkFailed || model.needsRestart && model.granted) {
                     Button(L("Restart Server…")) { model.restart() }
                 }
                 Button(model.running && model.granted && !model.needsRestart ? L("Done") : L("Later")) {
