@@ -225,6 +225,9 @@ enum SettingsStrings {
             "在 Photo Booth、Zoom 和 FaceTime 中以“macrdp Camera”显示客户端摄像头。首次使用需启用系统扩展。",
             "在 Photo Booth、Zoom 和 FaceTime 中以「macrdp Camera」顯示用戶端相機。初次使用需啟用系統延伸功能。",
             "Photo Booth、Zoom、FaceTime でクライアントのカメラが「macrdp Camera」として表示されます。初回のみシステム機能拡張を有効にしてください。"),
+        "Show “macrdp Microphone” only during a session": Translation("仅在会话期间显示“macrdp Microphone”", "僅在工作階段期間顯示「macrdp Microphone」", "セッション中のみ「macrdp Microphone」を表示"),
+        "Update macrdp Microphone to use this.": Translation("请先更新 macrdp Microphone。", "請先更新 macrdp Microphone。", "macrdp Microphone を更新してください。"),
+        "Show the device during redirection or recording. This takes effect immediately. Some apps may need to select it again.": Translation("仅在麦克风重定向或录音期间显示设备。立即生效，部分应用可能需要重新选择设备。", "僅在麥克風重新導向或錄音期間顯示裝置。立即生效，部分 App 可能需要重新選擇裝置。", "転送中または録音中のみデバイスを表示します。すぐに反映されます。一部のアプリでは再選択が必要です。"),
         "Microphone": Translation("麦克风", "麥克風", "マイク"),
         "Microphone redirection": Translation("麦克风重定向", "麥克風重新導向", "マイクのリダイレクト"),
         "Update macrdp Microphone…": Translation(

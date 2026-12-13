@@ -551,6 +551,21 @@ private struct RedirectionTab: View {
                         : status == .updateAvailable ? L("Driver installed. A newer version is available.")
                         : L("Driver installed"))
                     .font(.caption)
+                if status != .notInstalled {
+                    let sessionOnly: Bool? = {
+                        _ = micRefresh
+                        return model.controller.micSessionOnly()
+                    }()
+                    Toggle(L("Show “macrdp Microphone” only during a session"), isOn: Binding(
+                        get: { sessionOnly ?? false },
+                        set: { model.controller.setMicSessionOnly($0); micRefresh += 1 }))
+                        .disabled(sessionOnly == nil)
+                    Text(sessionOnly == nil
+                         ? L("Update macrdp Microphone to use this.")
+                         : L("Show the device during redirection or recording. This takes effect immediately. Some apps may need to select it again."))
+                        .font(.caption).foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Text(L("Use the client’s microphone as “macrdp Microphone” in Zoom, FaceTime and QuickTime. Installing the driver requires an administrator. Core Audio restarts, briefly interrupting sound. Other accounts on this Mac can listen to the live stream."))
                     .font(.caption).foregroundColor(.secondary)
             }

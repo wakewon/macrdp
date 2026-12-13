@@ -3117,7 +3117,9 @@ pub(crate) mod macos {
                 );
             }
 
-            let nv12 = gfx.is_some() && capture_nv12;
+            // A connection whose client already declined EGFX (a resize
+            // rebuilds this) gets every frame as a bitmap: see `leave_nv12`.
+            let nv12 = capture_nv12 && gfx.as_ref().is_some_and(|g| !g.egfx_declined());
             if nv12 {
                 tracing::info!(
                     "capture: ScreenCaptureKit delivers full-range BT.709 NV12 to the \
@@ -3258,6 +3260,51 @@ pub(crate) mod macos {
                     .map_or(0, |(cell, _)| cell.load(Ordering::Relaxed)),
                 live_pointer_scale,
             })
+        }
+
+        /// Switches the capture from NV12 to BGRA once the client has declined
+        /// EGFX (no AVC420, e.g. the iOS Windows App). NV12 keeps colour at
+        /// half resolution, which H.264 discards anyway, but such a client
+        /// gets every frame as a bitmap, where it shows as soft text: on a
+        /// phone-sized session it was visibly blurry. One-way; capture starts
+        /// in NV12 because the capabilities arrive after it has started.
+        async fn leave_nv12(&mut self) -> Result<()> {
+            if !self.nv12 || !self.gfx.as_ref().is_some_and(|g| g.egfx_declined()) {
+                return Ok(());
+            }
+            let display = match find_sck_display(self.display_id).await {
+                Ok(d) => d,
+                Err(e) => {
+                    // NV12 still works meanwhile (converted back); try again
+                    // on the next loop.
+                    tracing::debug!(error = ?e, "capture: can't switch to BGRA yet");
+                    return Ok(());
+                }
+            };
+            self.stream_config.set_pixel_format(SckPixelFormat::BGRA);
+            self.stream_config.set_queue_depth(SCK_QUEUE_DEPTH);
+            self.nv12 = false;
+            // Frames from the NV12 stream must not be re-sent as BGRA.
+            self.last_frame = None;
+            self.held_frame = false;
+            self.egfx_pending_frame = false;
+            self.flush_remaining = 0;
+            self.stream.stop();
+            match DisplayStream::start(&display, &self.stream_config) {
+                Ok(stream) => {
+                    self.stream = stream;
+                    self.legacy.reset(&self.stream);
+                    tracing::info!(
+                        "capture: the client declined H.264 and gets bitmaps, so capturing \
+                         BGRA instead of NV12 (full colour resolution)"
+                    );
+                }
+                Err(e) => {
+                    tracing::warn!(error = ?e, "capture: restarting in BGRA failed; reopening");
+                    self.reopen_stream().await?;
+                }
+            }
+            Ok(())
         }
 
         /// Waits for the display of a capture SCK stopped to come back (a
@@ -3674,6 +3721,7 @@ pub(crate) mod macos {
                 }
 
                 self.promote_frame_to_egfx();
+                self.leave_nv12().await?;
 
                 if let Some(update) = self.pending.pop_front() {
                     return Ok(Some(update));
