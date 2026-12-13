@@ -29,7 +29,7 @@ Useful CLI flags (see `src/main.rs::Args` for the full set):
                           #   VD_HEIGHT). Add --no-client-resolution to fix the
                           #   session at this size.
 --virtual-display         # Attach a display at the negotiated size after
-                          #   authentication and release it on disconnect.
+                          #   authentication. Plain sessions release it on disconnect.
                           #   macOS may move windows as screens change. The
                           #   display identity is reused across connections.
 --make-primary            # Give the virtual display the menu bar while connected.
@@ -218,8 +218,8 @@ MACRDP_MODS_RESYNC_IDLE_MS=10000  # env-only: after this many ms with no input,
                           #   Requires --virtual-display. Works in plain mode,
                           #   with --multi-monitor and in all headless modes.
                           #   This does not restore individual window positions.
-                          #   Only --detach-primary implies this flag.
-                          #   All session displays are removed at session end.
+                          #   Detach implies gathering only on connect.
+                          #   Returning windows to an unlocked Mac is opt-in.
                           #   macOS can move windows even without this flag.
                           #   Reuses the Ctrl+Alt+G gather machinery. Config:
                           #   RESTORE_WINDOWS_ON_DISCONNECT. macOS-only.
@@ -228,10 +228,10 @@ MACRDP_MODS_RESYNC_IDLE_MS=10000  # env-only: after this many ms with no input,
                           #   Config: LOCK_ON_DISCONNECT=1. Adds the delay in
                           #   MACRDP_LOCK_ON_DISCONNECT_DELAY_MS / config
                           #   LOCK_ON_DISCONNECT_DELAY_MS (default 22500) to
-                          #   that grace. Handshake extension capped at 30 s.
-                          #   Lock confirmation failure can keep panels dark.
-                          #   Also lock before wake and client takeover.
---no-lock-on-disconnect   # Allow remote windows to become visible locally
+                          #   the 2.5 s grace. Handshake extension capped at 30 s.
+                          #   Two failed attempts restore local input and screens
+                          #   but keep the virtual display. No lock on takeover.
+--no-lock-on-disconnect   # Keep the virtual display and restore local controls
                           #   after the 2.5 s protected reconnect grace.
 --auto-unlock             # EXPERIMENTAL, opt-in (default OFF; config AUTO_UNLOCK=1).
                           #   Includes authenticated handoffs and reconnects.
