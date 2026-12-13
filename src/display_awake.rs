@@ -7,8 +7,8 @@
 //! and waits (`virtual_display::wake_displays_and_wait`). Waking is what a
 //! local keypress does: it never unlocks the Mac.
 //!
-//! Detach skips this hook to confirm the console lock before wake. Headless
-//! modes hold a display sleep assertion only for the session lifetime.
+//! Hiding modes wake in display setup so a requested lock can precede
+//! wake. Their display sleep assertion ends with the protected session.
 
 use ironrdp_server::ConnectionHandler;
 

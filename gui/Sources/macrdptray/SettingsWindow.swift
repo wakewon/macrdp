@@ -405,7 +405,7 @@ private struct DisplayTab: View {
                     Text(L("Needs one of the Detach/Blank modes above."))
                         .font(.caption).foregroundColor(.secondary)
                 } else {
-                    Toggle(L("Lock the Mac when the last client disconnects"),
+                    Toggle(L("Automatically lock the Mac on disconnect"),
                            isOn: model.boolBinding("LOCK_ON_DISCONNECT", default: true))
                     if !model.bool("LOCK_ON_DISCONNECT", default: true) {
                         Text(L("After a 2.5 s reconnect window, anyone at the Mac may see and use your desktop."))
@@ -413,9 +413,9 @@ private struct DisplayTab: View {
                     } else {
                         Text(L("Screens stay hidden until lock confirmation (about 25 s by default)."))
                     }
-                    Toggle(L("Automatically unlock a fresh session"),
+                    Toggle(L("Automatically unlock the Mac on connection"),
                            isOn: model.boolBinding("AUTO_UNLOCK"))
-                    Text(L("Detach locks before wake. Automatic unlock types your password. A fast reconnect or takeover requires manual unlock. Secure input can bypass local filtering."))
+                    Text(L("Only one client controls the Mac. Locking also applies before wake and takeover. Automatic unlock types your password after a protected connection, including reconnects and takeovers."))
                         .font(.caption).foregroundColor(.secondary)
                 }
             }

@@ -142,24 +142,26 @@ enum SettingsStrings {
             "确认锁定后才恢复本机屏幕，默认约需 25 秒。",
             "確認鎖定後才恢復本機螢幕，預設約需 25 秒。",
             "ロックを確認するまで画面を隠します（通常約 25 秒）。"),
-        "Automatically unlock a fresh session": Translation(
-            "建立新会话时自动解锁",
-            "建立新工作階段時自動解鎖",
-            "新規セッションで自動的にロック解除"),
+        "Automatically unlock the Mac on connection": Translation(
+            "连接时自动解锁 Mac",
+            "連線時自動解鎖 Mac",
+            "接続時に Mac のロックを自動解除"),
         "Needs one of the Detach/Blank modes above.": Translation(
             "需要先在上方选择断开屏幕或黑屏。",
             "請先在上方選擇中斷螢幕或黑畫面。",
             "上で切り離しまたは黒画面を選択してください。"),
-        "Lock the Mac when the last client disconnects": Translation(
-            "最后一个客户端断开时锁定 Mac", "最後一個用戶端中斷連線時鎖定 Mac", "最後のクライアントの切断時に Mac をロック"),
+        "Automatically lock the Mac on disconnect": Translation(
+            "断开连接时自动锁定 Mac",
+            "中斷連線時自動鎖定 Mac",
+            "切断時に Mac を自動ロック"),
         "After a 2.5 s reconnect window, anyone at the Mac may see and use your desktop.": Translation(
             "断开 2.5 秒后，本机旁的人可能看到并操作你的桌面。",
             "中斷 2.5 秒後，本機旁的人可能看到並操作你的桌面。",
             "切断から 2.5 秒後、Mac の前にいる人がデスクトップを見たり操作したりできる場合があります。"),
-        "Detach locks before wake. Automatic unlock types your password. A fast reconnect or takeover requires manual unlock. Secure input can bypass local filtering.": Translation(
-            "断开物理屏模式会在唤醒前锁定 Mac。自动解锁会代为输入密码，快速重连或接管需手动解锁。安全输入可能绕过本机输入过滤。",
-            "中斷實體螢幕模式會在喚醒前鎖定 Mac。自動解鎖會代為輸入密碼，快速重新連線或接管需手動解鎖。安全輸入可能略過本機輸入過濾。",
-            "切り離し時はスリープ解除前にロックします。自動解除ではパスワードが入力されます。再接続や引き継ぎ時は手動で解除してください。セキュア入力はフィルターを通らない場合があります。"),
+        "Only one client controls the Mac. Locking also applies before wake and takeover. Automatic unlock types your password after a protected connection, including reconnects and takeovers.": Translation(
+            "同一时间只能有一台设备控制 Mac。启用自动锁定后，唤醒和接管前也会先锁定。启用自动解锁后，每次连接、重连或接管通过认证且本机屏幕受保护后，都会尝试输入密码解锁。",
+            "同一時間只能有一台裝置控制 Mac。啟用自動鎖定後，喚醒和接管前也會先鎖定。啟用自動解鎖後，每次連線、重新連線或接管通過驗證且本機螢幕受保護後，都會嘗試輸入密碼解鎖。",
+            "Mac を操作できるのは常に 1 台です。自動ロックはスリープ解除と引き継ぎの前にも適用されます。自動解除を有効にすると、接続・再接続・引き継ぎの認証と画面保護の確認後にパスワードを入力します。"),
 
         // Input
         "Keyboard": Translation("键盘", "鍵盤", "キーボード"),
