@@ -120,7 +120,6 @@
 "Detaching physical screens automatically moves windows to the remote display." = "断开物理屏时，窗口会自动移到远程桌面。";
 "Virtual display" = "虚拟屏";
 "Headless virtual display" = "启用虚拟屏（无需外接显示器）";
-"The display follows the client's size. Resolution is the fallback when resizing is disabled or the client supplies no size. All virtual displays are removed when the session ends, regardless of window and lock settings." = "虚拟屏默认跟随客户端分辨率。禁用调整或客户端未提供尺寸时，使用下方分辨率。会话结束后移除所有虚拟屏，不受窗口迁移和锁定设置影响。";
 "Resolution" = "分辨率";
 "Move windows to the remote session while connected" = "连接时将窗口移到远程桌面";
 "Gather windows on connect and return them to the Mac on disconnect. Even when off, macOS may move windows when the display disappears." = "连接时集中窗口，断开后移回 Mac。即使关闭此项，移除虚拟屏时 macOS 也可能移动窗口。";
@@ -137,12 +136,9 @@
 "Blank (can't lock)" = "黑屏（不可锁屏）";
 "Detach/Blank auto-enable the virtual display. “Blank (can't lock)” uses capture — while engaged the Mac CANNOT be locked. “Blank (lockable)” shields with a black window and stays lockable." = "断开屏幕或黑屏时会自动启用虚拟屏。“不可锁屏”模式会独占屏幕，期间无法锁定 Mac。“可锁屏”模式用黑色窗口遮挡屏幕，仍可锁定 Mac。";
 "Lock while away (experimental)" = "离开时锁屏（实验性）";
-"Screens stay hidden until lock confirmation (about 25 s by default)." = "确认锁定后才恢复本机屏幕，默认约需 25 秒。";
 "Automatically unlock the Mac on connection" = "连接时自动解锁 Mac";
 "Needs one of the Detach/Blank modes above." = "需要先在上方选择断开屏幕或黑屏。";
 "Automatically lock the Mac on disconnect" = "断开连接时自动锁定 Mac";
-"After a 2.5 s reconnect window, anyone at the Mac may see and use your desktop." = "断开 2.5 秒后，本机旁的人可能看到并操作你的桌面。";
-"Only one client controls the Mac. Locking also applies before wake and takeover. Automatic unlock types your password after a protected connection, including reconnects and takeovers." = "同一时间只能有一台设备控制 Mac。启用自动锁定后，唤醒和接管前也会先锁定。启用自动解锁后，每次连接、重连或接管通过认证且本机屏幕受保护后，都会尝试输入密码解锁。";
 "Keyboard" = "键盘";
 "Layout" = "布局";
 "The client layout is detected automatically. You can override it without changing the Mac’s input source." = "默认自动识别客户端键盘布局，也可手动指定。不会更改 Mac 的输入法。";
@@ -307,3 +303,8 @@
 "Couldn’t enable macrdp Camera" = "无法启用 macrdp Camera";
 "CPU" = "CPU";
 "Automatic restart is unavailable. Restart the server manually after granting both permissions." = "无法自动重启。授予两项权限后，请手动重启服务。";
+"The display follows the client's size. Resolution is the fallback when resizing is disabled or the client supplies no size. Plain sessions remove the display on disconnect." = "虚拟屏跟随客户端尺寸。关闭调整或客户端未提供尺寸时使用设置的分辨率。普通模式断开后移除虚拟屏。";
+"After 2.5 s the Mac becomes usable without locking. The virtual display stays attached. Returning windows can expose them locally." = "断开 2.5 秒后本机可直接操作，虚拟屏仍保留。移回的窗口可能在本机可见。";
+"Only one client controls the Mac. Connecting or taking over does not trigger a lock. Automatic unlock only enters a password if the Mac is locked." = "同时仅允许一个客户端控制 Mac。连接或接管不会触发锁定。自动解锁仅在 Mac 已锁定时输入密码。";
+"Return windows to the Mac on disconnect" = "断开时将窗口移回 Mac";
+"The virtual display is removed after a confirmed lock (about 25 s by default). If locking fails, it stays attached and the Mac may be unlocked." = "确认锁定后移除虚拟屏（默认约 25 秒）。锁定失败时保留虚拟屏，本机可能未锁定。";

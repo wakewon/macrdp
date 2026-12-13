@@ -120,7 +120,6 @@
 "Detaching physical screens automatically moves windows to the remote display." = "Detaching physical screens automatically moves windows to the remote display.";
 "Virtual display" = "Virtual display";
 "Headless virtual display" = "Headless virtual display";
-"The display follows the client's size. Resolution is the fallback when resizing is disabled or the client supplies no size. All virtual displays are removed when the session ends, regardless of window and lock settings." = "The display follows the client's size. Resolution is the fallback when resizing is disabled or the client supplies no size. All virtual displays are removed when the session ends, regardless of window and lock settings.";
 "Resolution" = "Resolution";
 "Move windows to the remote session while connected" = "Move windows to the remote session while connected";
 "Gather windows on connect and return them to the Mac on disconnect. Even when off, macOS may move windows when the display disappears." = "Gather windows on connect and return them to the Mac on disconnect. Even when off, macOS may move windows when the display disappears.";
@@ -137,12 +136,9 @@
 "Blank (can't lock)" = "Blank (can't lock)";
 "Detach/Blank auto-enable the virtual display. “Blank (can't lock)” uses capture — while engaged the Mac CANNOT be locked. “Blank (lockable)” shields with a black window and stays lockable." = "Detach/Blank auto-enable the virtual display. “Blank (can't lock)” uses capture — while engaged the Mac CANNOT be locked. “Blank (lockable)” shields with a black window and stays lockable.";
 "Lock while away (experimental)" = "Lock while away (experimental)";
-"Screens stay hidden until lock confirmation (about 25 s by default)." = "Screens stay hidden until lock confirmation (about 25 s by default).";
 "Automatically unlock the Mac on connection" = "Automatically unlock the Mac on connection";
 "Needs one of the Detach/Blank modes above." = "Needs one of the Detach/Blank modes above.";
 "Automatically lock the Mac on disconnect" = "Automatically lock the Mac on disconnect";
-"After a 2.5 s reconnect window, anyone at the Mac may see and use your desktop." = "After a 2.5 s reconnect window, anyone at the Mac may see and use your desktop.";
-"Only one client controls the Mac. Locking also applies before wake and takeover. Automatic unlock types your password after a protected connection, including reconnects and takeovers." = "Only one client controls the Mac. Locking also applies before wake and takeover. Automatic unlock types your password after a protected connection, including reconnects and takeovers.";
 "Keyboard" = "Keyboard";
 "Layout" = "Layout";
 "The client layout is detected automatically. You can override it without changing the Mac’s input source." = "The client layout is detected automatically. You can override it without changing the Mac’s input source.";
@@ -307,3 +303,8 @@
 "Couldn’t enable macrdp Camera" = "Couldn’t enable macrdp Camera";
 "CPU" = "CPU";
 "Automatic restart is unavailable. Restart the server manually after granting both permissions." = "Automatic restart is unavailable. Restart the server manually after granting both permissions.";
+"The display follows the client's size. Resolution is the fallback when resizing is disabled or the client supplies no size. Plain sessions remove the display on disconnect." = "The display follows the client's size. Resolution is the fallback when resizing is disabled or the client supplies no size. Plain sessions remove the display on disconnect.";
+"After 2.5 s the Mac becomes usable without locking. The virtual display stays attached. Returning windows can expose them locally." = "After 2.5 s the Mac becomes usable without locking. The virtual display stays attached. Returning windows can expose them locally.";
+"Only one client controls the Mac. Connecting or taking over does not trigger a lock. Automatic unlock only enters a password if the Mac is locked." = "Only one client controls the Mac. Connecting or taking over does not trigger a lock. Automatic unlock only enters a password if the Mac is locked.";
+"Return windows to the Mac on disconnect" = "Return windows to the Mac on disconnect";
+"The virtual display is removed after a confirmed lock (about 25 s by default). If locking fails, it stays attached and the Mac may be unlocked." = "The virtual display is removed after a confirmed lock (about 25 s by default). If locking fails, it stays attached and the Mac may be unlocked.";

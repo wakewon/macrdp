@@ -358,7 +358,7 @@ private struct DisplayTab: View {
         Form {
             Section(L("Virtual display")) {
                 Toggle(L("Headless virtual display"), isOn: model.boolBinding("VIRTUAL_DISPLAY"))
-                Text(L("The display follows the client's size. Resolution is the fallback when resizing is disabled or the client supplies no size. All virtual displays are removed when the session ends, regardless of window and lock settings."))
+                Text(L("The display follows the client's size. Resolution is the fallback when resizing is disabled or the client supplies no size. Plain sessions remove the display on disconnect."))
                     .font(.caption).foregroundColor(.secondary)
                 Picker(L("Resolution"), selection: Binding(
                     get: { model.resolution }, set: { model.setResolution($0) })) {
@@ -408,14 +408,17 @@ private struct DisplayTab: View {
                     Toggle(L("Automatically lock the Mac on disconnect"),
                            isOn: model.boolBinding("LOCK_ON_DISCONNECT", default: true))
                     if !model.bool("LOCK_ON_DISCONNECT", default: true) {
-                        Text(L("After a 2.5 s reconnect window, anyone at the Mac may see and use your desktop."))
+                        if model.windowMoveRequired {
+                            Toggle(L("Return windows to the Mac on disconnect"), isOn: model.boolBinding("RESTORE_WINDOWS_ON_DISCONNECT"))
+                        }
+                        Text(L("After 2.5 s the Mac becomes usable without locking. The virtual display stays attached. Returning windows can expose them locally."))
                             .font(.caption).foregroundColor(.orange)
                     } else {
-                        Text(L("Screens stay hidden until lock confirmation (about 25 s by default)."))
+                        Text(L("The virtual display is removed after a confirmed lock (about 25 s by default). If locking fails, it stays attached and the Mac may be unlocked."))
                     }
                     Toggle(L("Automatically unlock the Mac on connection"),
                            isOn: model.boolBinding("AUTO_UNLOCK"))
-                    Text(L("Only one client controls the Mac. Locking also applies before wake and takeover. Automatic unlock types your password after a protected connection, including reconnects and takeovers."))
+                    Text(L("Only one client controls the Mac. Connecting or taking over does not trigger a lock. Automatic unlock only enters a password if the Mac is locked."))
                         .font(.caption).foregroundColor(.secondary)
                 }
             }

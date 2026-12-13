@@ -120,7 +120,6 @@
 "Detaching physical screens automatically moves windows to the remote display." = "画面を切り離すと、ウインドウは自動でリモート画面に移動します。";
 "Virtual display" = "仮想ディスプレイ";
 "Headless virtual display" = "ヘッドレス仮想ディスプレイを使う";
-"The display follows the client's size. Resolution is the fallback when resizing is disabled or the client supplies no size. All virtual displays are removed when the session ends, regardless of window and lock settings." = "解像度は通常クライアントに合わせ、変更が無効な場合や指定がない場合は下の設定を使います。セッション終了時には移動やロックの設定に関係なく、すべての仮想ディスプレイを削除します。";
 "Resolution" = "解像度";
 "Move windows to the remote session while connected" = "接続時にウインドウをリモート画面に移動";
 "Gather windows on connect and return them to the Mac on disconnect. Even when off, macOS may move windows when the display disappears." = "接続時にウインドウを集め、切断時に Mac に戻します。オフでも画面の削除時に macOS が移動する場合があります。";
@@ -137,12 +136,9 @@
 "Blank (can't lock)" = "黒画面（ロック不可）";
 "Detach/Blank auto-enable the virtual display. “Blank (can't lock)” uses capture — while engaged the Mac CANNOT be locked. “Blank (lockable)” shields with a black window and stays lockable." = "切り離しと黒画面では仮想ディスプレイが自動的に有効になります。「ロック不可」は画面を占有するため、使用中は Mac をロックできません。「ロック可」は黒いウインドウで画面を覆うため、ロックできます。";
 "Lock while away (experimental)" = "離席時にロック（試験中）";
-"Screens stay hidden until lock confirmation (about 25 s by default)." = "ロックを確認するまで画面を隠します（通常約 25 秒）。";
 "Automatically unlock the Mac on connection" = "接続時に Mac のロックを自動解除";
 "Needs one of the Detach/Blank modes above." = "上で切り離しまたは黒画面を選択してください。";
 "Automatically lock the Mac on disconnect" = "切断時に Mac を自動ロック";
-"After a 2.5 s reconnect window, anyone at the Mac may see and use your desktop." = "切断から 2.5 秒後、Mac の前にいる人がデスクトップを見たり操作したりできる場合があります。";
-"Only one client controls the Mac. Locking also applies before wake and takeover. Automatic unlock types your password after a protected connection, including reconnects and takeovers." = "Mac を操作できるのは常に 1 台です。自動ロックはスリープ解除と引き継ぎの前にも適用されます。自動解除を有効にすると、接続・再接続・引き継ぎの認証と画面保護の確認後にパスワードを入力します。";
 "Keyboard" = "キーボード";
 "Layout" = "配列";
 "The client layout is detected automatically. You can override it without changing the Mac’s input source." = "通常はクライアントの配列を自動検出します。手動で指定しても Mac の入力ソースは変わりません。";
@@ -307,3 +303,8 @@
 "Couldn’t enable macrdp Camera" = "macrdp Camera を有効にできませんでした";
 "CPU" = "CPU";
 "Automatic restart is unavailable. Restart the server manually after granting both permissions." = "自動再起動を利用できません。両方の権限を許可してから、サーバを手動で再起動してください。";
+"The display follows the client's size. Resolution is the fallback when resizing is disabled or the client supplies no size. Plain sessions remove the display on disconnect." = "クライアントのサイズに合わせます。変更しない場合やサイズが不明な場合は設定した解像度を使います。通常モードでは切断時に仮想ディスプレイを削除します。";
+"After 2.5 s the Mac becomes usable without locking. The virtual display stays attached. Returning windows can expose them locally." = "切断から 2.5 秒後にロックせずに Mac を操作できるようになります。仮想ディスプレイは残り、戻したウインドウは Mac 上で見える場合があります。";
+"Only one client controls the Mac. Connecting or taking over does not trigger a lock. Automatic unlock only enters a password if the Mac is locked." = "Mac を操作できるクライアントは 1 台のみです。接続や引き継ぎでロックはかかりません。自動ロック解除はロック中にのみパスワードを入力します。";
+"Return windows to the Mac on disconnect" = "切断時にウインドウを Mac に戻す";
+"The virtual display is removed after a confirmed lock (about 25 s by default). If locking fails, it stays attached and the Mac may be unlocked." = "ロック確認後に仮想ディスプレイを削除します（通常約 25 秒後）。失敗すると仮想ディスプレイは残り、Mac はロックされていない場合があります。";
