@@ -4240,6 +4240,20 @@ impl Gfx {
         Ok(())
     }
 
+    /// Capture stops submitting after its debounced SuppressOutput gate.
+    /// Also invalidate pending and in-flight work in the separate encoder.
+    pub(crate) fn pause_progressive(&self) {
+        if let Some(output) = self
+            .ctx
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|ctx| ctx.progressive.as_ref())
+        {
+            output.pause();
+        }
+    }
+
     /// A static screen may send no further samples after a client restore,
     /// capability re-advertisement or manual resync. Re-submit the retained
     /// capture once. A successful submit consumes need_keyframe.

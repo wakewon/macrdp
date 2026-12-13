@@ -3843,7 +3843,12 @@ pub(crate) mod macos {
                         if flag.load() {
                             let started = *self.suppressed_since.get_or_insert_with(Instant::now);
                             if started.elapsed() >= SUPPRESS_DEBOUNCE {
-                                self.was_suppressed = true;
+                                if !self.was_suppressed {
+                                    if let Some(gfx) = &self.gfx {
+                                        gfx.pause_progressive();
+                                    }
+                                    self.was_suppressed = true;
+                                }
                                 self.flush_remaining = 0;
                                 tokio::time::sleep(Duration::from_millis(100)).await;
                                 continue;

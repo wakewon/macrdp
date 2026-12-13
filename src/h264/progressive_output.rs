@@ -73,6 +73,10 @@ struct Queue {
     // last check for a pending frame happen under the same lock.
     idle: Option<Encoder>,
     pending: Option<Frame>,
+    // Invalidate an encode already running when capture paused, even if
+    // restore raced ahead of its final enqueue.
+    generation: u64,
+    waiting_for_ack: bool,
 }
 
 struct Session {
@@ -83,6 +87,7 @@ struct Session {
     handle: GfxServerHandle,
     sender: UnboundedSender<ServerEvent>,
     epoch: Instant,
+    runtime: tokio::runtime::Handle,
 }
 
 pub(super) struct Output(Arc<Session>);
@@ -110,6 +115,8 @@ impl Output {
                 recent: RecentFrames::default(),
                 idle: Some(Encoder::default()),
                 pending: None,
+                generation: 0,
+                waiting_for_ack: false,
             }),
             cancelled: AtomicBool::new(false),
             dims,
@@ -117,16 +124,35 @@ impl Output {
             handle,
             sender,
             epoch: Instant::now(),
+            runtime: tokio::runtime::Handle::current(),
         }))
     }
 
     pub(super) fn acknowledged(&self, id: u32, suspended: bool) {
-        self.0
-            .queue
-            .lock()
-            .unwrap()
-            .recent
-            .acknowledged(id, suspended);
+        let mut queue = self.0.queue.lock().unwrap();
+        queue.recent.acknowledged(id, suspended);
+        if queue.waiting_for_ack {
+            queue.waiting_for_ack = false;
+            self.start_pending(&mut queue);
+        }
+    }
+
+    pub(super) fn pause(&self) {
+        let mut queue = self.0.queue.lock().unwrap();
+        queue.generation = queue.generation.wrapping_add(1);
+        queue.pending = None;
+        // Capture retains the last image and submits a full repaint on resume.
+        // Keep the existing surface, its frame sequence and any ACK debt.
+    }
+
+    fn start_pending(&self, queue: &mut Queue) {
+        if queue.waiting_for_ack || queue.pending.is_none() {
+            return;
+        }
+        if let Some(encoder) = queue.idle.take() {
+            let session = self.0.clone();
+            self.0.runtime.spawn_blocking(move || session.run(encoder));
+        }
     }
 
     pub(super) fn submit(&self, bgra: &[u8], stride: usize, repaint: bool) -> Result<()> {
@@ -149,10 +175,7 @@ impl Output {
                 frame.pixels.extend_from_slice(&line[..row]);
             }
         }
-        if let Some(encoder) = queue.idle.take() {
-            let session = self.0.clone();
-            tokio::task::spawn_blocking(move || session.run(encoder));
-        }
+        self.start_pending(&mut queue);
         Ok(())
     }
 }
@@ -163,52 +186,54 @@ fn spacing(bytes: usize, bitrate: u32) -> Duration {
     Duration::from_secs_f64((bytes as f64 * 8.0 / f64::from(bitrate.max(1))).min(0.2))
 }
 
+fn credit_exhausted(outstanding: u32, backpressure: bool) -> bool {
+    outstanding >= 64 || backpressure
+}
+
 impl Session {
+    // This guard must outlive the enqueue. Drop and pause take the same lock.
+    fn commit_guard(&self, generation: u64) -> Option<std::sync::MutexGuard<'_, Queue>> {
+        let queue = self.queue.lock().unwrap();
+        (!self.cancelled.load(Ordering::Acquire) && generation == queue.generation).then_some(queue)
+    }
+
     fn run(&self, mut encoder: Encoder) {
         while !self.cancelled.load(Ordering::Acquire) && !self.sender.is_closed() {
-            {
-                let mut queue = self.queue.lock().unwrap();
-                if queue.pending.is_none() {
-                    queue.idle = Some(encoder);
-                    return;
-                }
-            }
-            // Wait BEFORE taking the pending image. Motion during the wait
-            // replaces it, and the final update is sent even if SCK goes idle.
+            // Take only the newest image after pacing. The pipeline lock
+            // precedes the queue lock, as in the ACK callback and send().
             let start = Instant::now();
-            loop {
+            let (frame, generation) = loop {
                 if self.cancelled.load(Ordering::Acquire) || self.sender.is_closed() {
                     return;
                 }
-                // New surfaces reset outstanding credit. Never wait for
-                // ACKs belonging to a surface destroyed by a rotation.
-                let busy = encoder.surface.is_some() && {
+                {
                     let server = self.handle.lock().unwrap();
-                    // The server tracks each ACK individually. Bound its
-                    // outstanding map even when it has no hard credit limit.
-                    if server.frames_in_flight() >= 64
-                        || (server.should_backpressure()
-                            && start.elapsed() >= Duration::from_secs(5))
-                    {
-                        // A client can abandon an unacknowledged frame on
-                        // minimize. Rebuild once with the latest full image.
-                        warn!("EGFX Progressive frame credit stalled; resetting the surface");
-                        encoder = Encoder::default();
-                        false
-                    } else {
-                        server.should_backpressure()
-                            || (server.frames_in_flight() >= 2
-                                && start.elapsed() < Duration::from_millis(500)
-                                && self.queue.lock().unwrap().recent.full())
+                    let mut queue = self.queue.lock().unwrap();
+                    if queue.pending.is_none() {
+                        queue.idle = Some(encoder);
+                        return;
                     }
-                };
-                if !busy && encoder.next_at.is_none_or(|at| at <= Instant::now()) {
-                    break;
+                    let sent = encoder.surface.is_some();
+                    let outstanding = server.frames_in_flight();
+                    if sent && credit_exhausted(outstanding, server.should_backpressure()) {
+                        // Park under both locks so no ACK can be lost between
+                        // observing the limit and publishing the idle worker.
+                        // Never manufacture credit by deleting a live surface.
+                        queue.waiting_for_ack = true;
+                        queue.idle = Some(encoder);
+                        return;
+                    }
+                    let wait_for_recent = sent
+                        && outstanding >= 2
+                        && queue.recent.full()
+                        && start.elapsed() < Duration::from_millis(500);
+                    if !wait_for_recent && encoder.next_at.is_none_or(|at| at <= Instant::now()) {
+                        break (queue.pending.take().unwrap(), queue.generation);
+                    }
                 }
                 std::thread::sleep(Duration::from_millis(5));
-            }
-            let frame = self.queue.lock().unwrap().pending.take().unwrap();
-            if let Err(error) = self.send(&mut encoder, frame) {
+            };
+            if let Err(error) = self.send(&mut encoder, frame, generation) {
                 warn!(
                     ?error,
                     "EGFX Progressive update failed; repainting on the next capture"
@@ -218,7 +243,7 @@ impl Session {
         }
     }
 
-    fn send(&self, encoder: &mut Encoder, frame: Frame) -> Result<()> {
+    fn send(&self, encoder: &mut Encoder, frame: Frame, generation: u64) -> Result<()> {
         let (w, h) = self.dims;
         let previous = if frame.repaint {
             None
@@ -233,7 +258,13 @@ impl Session {
         // No capture, comparison, or wavelet transform under the pipeline
         // lock. A reset cancels the previous worker, even for the same size.
         let mut server = self.handle.lock().unwrap();
-        if self.cancelled.load(Ordering::Acquire) || !server.is_ready() {
+        // Drop and pause take this same lock. Once we mutate the pipeline,
+        // commit the entire batch (including surface setup) before either
+        // can invalidate our output. Never check cancellation after drain.
+        let Some(mut queue) = self.commit_guard(generation) else {
+            return Ok(());
+        };
+        if !server.is_ready() {
             return Ok(());
         }
         let channel = server
@@ -271,10 +302,6 @@ impl Session {
         let messages =
             encode_dvc_messages(channel, server.drain_output(), ChannelFlags::SHOW_PROTOCOL)
                 .map_err(|e| anyhow!("framing Progressive update: {e}"))?;
-        let mut queue = self.queue.lock().unwrap();
-        if self.cancelled.load(Ordering::Acquire) {
-            return Ok(());
-        }
         self.sender
             .send(ServerEvent::Egfx(EgfxServerMessage::SendMessages {
                 messages,
@@ -300,6 +327,49 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn credit_is_bounded_even_when_ironrdp_has_no_limit() {
+        assert!(!credit_exhausted(63, false));
+        assert!(credit_exhausted(64, false));
+        assert!(credit_exhausted(1, true));
+    }
+
+    #[tokio::test]
+    async fn parked_worker_keeps_latest_pixels_and_invalidates_old_commits() {
+        let server =
+            super::super::GraphicsPipelineServer::new(Box::new(super::super::GfxHandler {
+                ctx: Arc::new(Mutex::new(None)),
+            }));
+        let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let output = Output::new((1, 1), 1_000_000, Arc::new(Mutex::new(server)), sender);
+        let session = output.0.clone();
+        {
+            let mut queue = session.queue.lock().unwrap();
+            queue.waiting_for_ack = true;
+            queue.idle.as_mut().unwrap().surface = Some(7);
+        }
+        output.submit(&[1; 4], 4, true).unwrap();
+        output.submit(&[2; 4], 4, false).unwrap();
+        {
+            let guard = session.commit_guard(0).unwrap();
+            assert!(session.queue.try_lock().is_err());
+            let pending = guard.pending.as_ref().unwrap();
+            assert_eq!(pending.pixels, [2; 4]);
+            assert!(pending.repaint);
+        }
+        output.pause();
+        assert!(session.commit_guard(0).is_none());
+        output.acknowledged(12, false);
+        {
+            let guard = session.commit_guard(1).unwrap();
+            assert!(!guard.waiting_for_ack);
+            assert!(guard.pending.is_none());
+            assert_eq!(guard.idle.as_ref().unwrap().surface, Some(7));
+        }
+        drop(output);
+        assert!(session.commit_guard(1).is_none());
+    }
 
     #[test]
     fn missing_old_acks_do_not_throttle_a_restored_desktop() {

@@ -2981,6 +2981,7 @@ async fn progressive_client_decodes_a_desktop_and_one_changed_tile() -> Result<(
                 } else if frame == 2 {
                     // A client restore on a completely static screen. The
                     // retained pixels must repaint even with an empty diff.
+                    gfx.pause_progressive();
                     assert!(!gfx.progressive_repaint_pending(false));
                     assert!(gfx.progressive_repaint_pending(true));
                 } else if frame == 3 {
