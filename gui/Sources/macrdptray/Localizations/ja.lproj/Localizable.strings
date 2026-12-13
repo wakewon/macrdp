@@ -306,3 +306,4 @@
 "“macrdp Camera” is now available in Photo Booth, Zoom and FaceTime. It shows a test pattern until a client redirects a webcam." = "Photo Booth、Zoom、FaceTime で「macrdp Camera」を選択できます。クライアントからカメラがリダイレクトされるまでテストパターンが表示されます。";
 "Couldn’t enable macrdp Camera" = "macrdp Camera を有効にできませんでした";
 "CPU" = "CPU";
+"Automatic restart is unavailable. Restart the server manually after granting both permissions." = "自動再起動を利用できません。両方の権限を許可してから、サーバを手動で再起動してください。";

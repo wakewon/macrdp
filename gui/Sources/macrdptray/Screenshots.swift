@@ -123,7 +123,8 @@ extension ScreenshotRenderer {
                     let pending = name == "pending-restart"
                     model.snapshot = PermissionSnapshot(pid: 42, screen: true, accessibility: pending,
                                                         checkedAt: 1, requestID: "", restartNeeded: pending,
-                                                        screenRestartNeeded: pending, accessibilityRestartNeeded: false)
+                                                        screenRestartNeeded: pending, accessibilityRestartNeeded: false,
+                                                        idleApply: true)
                 }
                 try save(SetupGuide(model: model), to: output.appendingPathComponent("setup-\(name).png"), dark: dark)
                 if name == "pending-restart" { continue }
