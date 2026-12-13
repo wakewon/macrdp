@@ -3233,16 +3233,9 @@ async fn async_main() -> Result<()> {
     }
     let cleanup_tracker = session_tracker.clone();
     let cleanup_primary = primary_override.clone();
-    tokio::spawn(async move {
-        shutdown_signal().await;
-        info!("shutdown signal received — exiting");
-        if let Some(privacy) = &cleanup_tracker.privacy {
-            let mut slot = cleanup_tracker.displays.lock().await;
-            cleanup_tracker.target.clear();
-            if slot.is_some() {
-                privacy.finish(false, || drop(slot.take()));
-            }
-        }
+    // Signal and idle permission restarts can race. Run the same cleanup
+    // exactly once, before process::exit bypasses the display guards' Drop.
+    let cleanup = move || {
         if let Some(ovr) = cleanup_primary
             .lock()
             .expect("primary mutex poisoned")
@@ -3261,6 +3254,21 @@ async fn async_main() -> Result<()> {
         // here, or a signal stop strands them pointing at the dead server.
         rdpdr::shutdown_cleanup();
         std::process::exit(0);
+    };
+    let once = std::sync::Once::new();
+    let shutdown = Arc::new(move || once.call_once(&cleanup));
+    let on_signal = shutdown.clone();
+    tokio::spawn(async move {
+        shutdown_signal().await;
+        info!("shutdown signal received — exiting");
+        if let Some(privacy) = &cleanup_tracker.privacy {
+            let mut slot = cleanup_tracker.displays.lock().await;
+            cleanup_tracker.target.clear();
+            if slot.is_some() {
+                privacy.finish(false, || drop(slot.take()));
+            }
+        }
+        on_signal();
     });
 
     // Credentials first (#266): read and check the password BEFORE any setup
@@ -3380,7 +3388,11 @@ async fn async_main() -> Result<()> {
         if !args.allow_sleep {
             let _ = prevent_sleep(if headless { "-ims" } else { "-dimsu" });
         }
-        permissions::start(session_tracker.clone(), permission_activity.clone());
+        permissions::start(
+            session_tracker.clone(),
+            permission_activity.clone(),
+            shutdown,
+        );
     }
     #[cfg(not(target_os = "macos"))]
     tracing::warn!("Built for a non-macOS target — capture is a static-rectangle stub.");

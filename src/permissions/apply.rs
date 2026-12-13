@@ -51,13 +51,16 @@ impl ironrdp_server::ConnectionHandler for ActivityHook {
 }
 
 impl ActivityHook {
-    fn when_idle(&self, tracker: &crate::capture::SessionTracker, apply: impl FnOnce()) {
+    pub(super) fn when_idle(&self, tracker: &crate::capture::SessionTracker, apply: impl FnOnce()) {
         let Ok(activity) = self.0.try_lock() else {
             return;
         };
         if !activity.idle() {
             return;
         }
+        // Signal shutdown explicitly tears down a live private session.
+        // Here the slot must already be empty. Keep it locked through exit
+        // and never re-enter its async lock from shared cleanup.
         // This slot stays occupied through grace and lock confirmation.
         // The watcher keeps its lock through physical restoration and Drop.
         let Ok(slot) = tracker.displays.try_lock() else {
@@ -66,18 +69,6 @@ impl ActivityHook {
         if slot.is_none() && tracker.count.load(std::sync::atomic::Ordering::SeqCst) == 0 {
             apply();
         }
-    }
-
-    #[cfg(target_os = "macos")]
-    pub(super) fn apply(&self, tracker: &crate::capture::SessionTracker) {
-        self.when_idle(tracker, || {
-            tracing::info!(
-                "Applying verified permissions on an idle desktop; launchd will restart macrdp"
-            );
-            crate::file_promise_lazy::shutdown_cleanup();
-            crate::rdpdr::shutdown_cleanup();
-            std::process::exit(0);
-        });
     }
 }
 
