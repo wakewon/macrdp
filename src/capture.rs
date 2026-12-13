@@ -12,7 +12,7 @@ use anyhow::Result;
 use bytes::Bytes;
 use ironrdp_server::{
     BitmapUpdate, DesktopSize, DisplayContext, DisplayUpdate, PixelFormat, RdpServerDisplay,
-    RdpServerDisplayUpdates, ServerError, ServerErrorExt as _, ServerResult,
+    RdpServerDisplayUpdates, ServerError, ServerResult,
 };
 
 /// A plain EOF looks like network loss and makes clients auto-reconnect
