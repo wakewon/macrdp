@@ -4,14 +4,14 @@ use crate::local_socket;
 use std::{path::PathBuf, time::Duration};
 use tokio::{io::AsyncReadExt, net::UnixListener};
 
-/// Do not even try gathering without consent. Detach can return windows
-/// explicitly but keeps its display until a lock or a menu request.
-pub fn keep(restore: bool, blank: bool, return_windows: impl FnOnce() -> bool) -> bool {
-    if !restore {
-        return true;
-    }
-    let empty = return_windows();
-    !blank || !empty
+/// Detach forces gathering on connection only. Neither that implicit
+/// gather nor a failed lock authorizes a return to the unlocked console.
+pub fn may_return(normal: bool, requested: bool, outcome: crate::privacy::Return) -> bool {
+    normal && requested && outcome == crate::privacy::Return::Keep
+}
+
+pub fn keep(restore: bool, return_windows: impl FnOnce() -> bool) -> bool {
+    !restore || !return_windows()
 }
 
 pub struct Offer {
@@ -71,16 +71,15 @@ mod tests {
     use tokio::{io::AsyncWriteExt, net::UnixStream};
 
     #[test]
-    fn only_explicit_and_verified_blank_returns_retire_the_display() {
-        assert!(keep(false, true, || panic!("unsolicited gather")));
-        assert!(keep(true, true, || false));
-        assert!(!keep(true, true, || true));
-        let mut returned = false;
-        assert!(keep(true, false, || {
-            returned = true;
-            true
-        }));
-        assert!(returned);
+    fn only_an_explicit_verified_return_retires_an_unlocked_display() {
+        use crate::privacy::Return::{Keep, Unconfirmed};
+        assert!(!may_return(true, false, Keep));
+        assert!(!may_return(false, true, Keep));
+        assert!(!may_return(true, true, Unconfirmed));
+        assert!(may_return(true, true, Keep));
+        assert!(keep(false, || panic!("unsolicited gather")));
+        assert!(keep(true, || false));
+        assert!(!keep(true, || true));
     }
 
     #[tokio::test]

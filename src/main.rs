@@ -447,7 +447,7 @@ struct Args {
     /// LOCK_ON_DISCONNECT_DELAY_MS (default 22500). Reconnects and
     /// takeovers keep the existing lock state. Without confirmation
     /// the virtual display normally stays attached when local screens return.
-    /// Blank can release an empty display after explicit window return.
+    /// Explicit window return can also release an empty display.
     #[arg(long)]
     lock_on_disconnect: bool,
 
@@ -2324,9 +2324,11 @@ fn spawn_primary_overlay_watcher(
                             } else {
                                 // Detach implies gathering on connect only. Returning
                                 // windows to an unlocked console requires explicit opt-in.
-                                restore = normal
-                                    && tracker.restore_windows
-                                    && outcome == privacy::Return::Keep;
+                                restore = parked_display::may_return(
+                                    normal,
+                                    tracker.restore_windows,
+                                    outcome,
+                                );
                                 if let Some(mut parked) = displays.take() {
                                     parked.park();
                                     retained = Some(parked);
@@ -2342,8 +2344,7 @@ fn spawn_primary_overlay_watcher(
                     drop(displays.take());
                 }
                 if let Some(parked) = retained {
-                    let blank = tracker.privacy.as_ref().is_some_and(|p| !p.detach);
-                    if parked_display::keep(connected && restore, blank, || {
+                    if parked_display::keep(connected && restore, || {
                         #[cfg(target_os = "macos")]
                         {
                             input::return_windows(physical, &parked)
