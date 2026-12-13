@@ -585,7 +585,7 @@ private struct AdvancedTab: View {
                 Toggle(L("Offer UDP multitransport"), isOn: model.boolBinding("ENABLE_UDP_MULTITRANSPORT"))
                 Toggle(L("Move video onto UDP (experimental, clean link only)"), isOn: model.boolBinding("UDP_MIGRATE_EGFX"))
                     .disabled(!model.bool("ENABLE_UDP_MULTITRANSPORT"))
-                Text(L("Moving video onto the reliable UDP tunnel helps on a clean, low-latency link. Under packet loss the picture can stall for a few seconds until it moves back to TCP. Auto-enables H.264. High-latency links never get UDP."))
+                Text(L("Enables H.264 and allows it to use reliable UDP on low-latency links. Packet loss can stall the picture for a few seconds before it returns to TCP. Progressive always uses TCP."))
                     .font(.caption).foregroundColor(.secondary)
             }
             Section(L("Diagnostics")) {

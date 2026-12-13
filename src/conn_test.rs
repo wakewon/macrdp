@@ -2140,6 +2140,10 @@ async fn one_soft_sync_moves_lossy_audio_and_egfx_onto_two_tunnels() -> anyhow::
     server.set_multitransport_provider(Some(Box::new(LossyOffer)));
     server.set_multitransport_cookie_registry(Some(registry.clone()));
     server.set_migrate_egfx(true);
+    let on_udp = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let use_tcp = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    server.set_egfx_on_udp_handle(Some(on_udp.clone()));
+    server.set_demigrate_request_handle(Some(use_tcp.clone()));
     server.set_multitransport_lossy_audio_formats(Some(vec![ironrdp_rdpsnd::pdu::AudioFormat {
         format: ironrdp_rdpsnd::pdu::WaveFormat::PCM,
         n_channels: 2,
@@ -2319,8 +2323,23 @@ async fn one_soft_sync_moves_lossy_audio_and_egfx_onto_two_tunnels() -> anyhow::
                 "lossy audio should be on the lossy tunnel and EGFX on the reliable one"
             );
 
+            // The codec can be selected after the two-channel Soft-Sync.
+            // The same latch used by Progressive must override migration
+            // on the next EGFX batch, then reset on connection teardown.
+            use std::sync::atomic::Ordering;
+            assert!(on_udp.load(Ordering::Relaxed));
+            use_tcp.store(true, Ordering::Relaxed);
+            tokio::time::timeout(std::time::Duration::from_secs(3), async {
+                while on_udp.load(Ordering::Relaxed) {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("EGFX did not return to TCP"))?;
             egfx_ticks.abort();
             server_task.abort();
+            let _ = server_task.await;
+            assert!(!use_tcp.load(Ordering::Relaxed));
             anyhow::Ok(())
         })
         .await

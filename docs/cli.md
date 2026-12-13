@@ -267,7 +267,8 @@ MACRDP_MODS_RESYNC_IDLE_MS=10000  # env-only: after this many ms with no input,
 --no-h264                 # legacy bitmaps only (ENABLE_H264=0). The default allows
                           #   EGFX AVC420 or RemoteFX Progressive. Progressive needs
                           #   AVC_DISABLED on the negotiated EGFX 10.4–10.7 set and
-                          #   no --multi-monitor, --capture-nv12 or --udp-migrate-egfx.
+                          #   neither --multi-monitor nor --capture-nv12.
+                          #   Progressive uses TCP even with --udp-migrate-egfx.
                           #   DISABLE_PROGRESSIVE=1 (env MACRDP_DISABLE_PROGRESSIVE=1)
                           #   keeps AVC420 available and disables only Progressive.
                           #   --enable-h264 remains accepted and does nothing.

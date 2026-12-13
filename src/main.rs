@@ -781,7 +781,8 @@ struct Args {
 
     /// EXPERIMENTAL, opt-in (default OFF; requires --enable-udp-multitransport).
     /// Migrate the EGFX (H.264) channel onto the reliable UDP tunnel via MS-RDPEDYC
-    /// Soft-Sync (verified rendering on mstsc). Without it, EGFX stays on TCP even
+    /// Soft-Sync (verified rendering on mstsc). Progressive frames always use TCP.
+    /// Without it, EGFX stays on TCP even
     /// when multitransport is offered. **Caveat — clean-link feature:** the reliable
     /// tunnel is an ordered stream, so under packet loss it head-of-line-blocks like
     /// TCP. A watchdog detects the wedge (~3 s of silent EGFX acks while shipping)
@@ -2221,6 +2222,15 @@ fn detach_restart_on_stuck(stdout_is_tty: bool, env_override: Option<&str>) -> b
         Some("1") | Some("on") | Some("true") | Some("yes") => true,
         Some("0") | Some("off") | Some("false") | Some("no") => false,
         _ => !stdout_is_tty,
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl Args {
+    // Transport follows the negotiated codec. Merely offering UDP must
+    // not force an AVC_DISABLED client back to legacy bitmaps.
+    fn allow_progressive(&self, disabled: bool) -> bool {
+        self.enable_h264 && !self.multi_monitor && !self.capture_nv12 && !disabled
     }
 }
 
@@ -3741,14 +3751,8 @@ async fn async_main() -> Result<()> {
         )
         .with_session_layout(session_layout.clone())
         .with_lossless_text(lossless_text)
-        // One BGRA capture, one reliable graphics stream. Never confirm a
-        // codec on a capture path that cannot supply it.
         .with_progressive(
-            !args.multi_monitor
-                && !args.capture_nv12
-                && !args.udp_migrate_egfx
-                && !multitransport::env_truthy("MACRDP_UDP_MIGRATE_EGFX")
-                && !multitransport::env_truthy("MACRDP_DISABLE_PROGRESSIVE"),
+            args.allow_progressive(multitransport::env_truthy("MACRDP_DISABLE_PROGRESSIVE")),
         )
     });
 
@@ -4165,8 +4169,8 @@ async fn async_main() -> Result<()> {
                 info!(
                     addr = %args.bind,
                     migrate_egfx,
-                    "UDP multitransport listener bound — EGFX migrates to the reliable UDP tunnel \
-                     when --udp-migrate-egfx is set (otherwise EGFX stays on TCP); \
+                    "UDP multitransport listener bound — Progressive uses TCP. H.264 can use reliable UDP \
+                     when --udp-migrate-egfx is set (otherwise video stays on TCP); \
                      input/audio/clipboard always ride TCP"
                 );
                 server
@@ -4520,6 +4524,8 @@ mod config_tests {
         assert!(!args.capture_primary);
         assert!(args.enable_udp_multitransport);
         assert!(args.udp_migrate_egfx);
+        assert!(args.allow_progressive(false));
+        assert!(!args.allow_progressive(true));
         assert_eq!(args.max_client_size, Some((2560, 1440)));
         // USE_KEYCHAIN defaults on (matches the old wrapper).
         assert!(args.keychain);

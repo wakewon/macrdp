@@ -231,6 +231,9 @@ struct ConnectionContext {
     client_supports_avc: bool,
     progressive_allowed: bool,
     progressive: Option<progressive_output::Output>,
+    /// IronRDP checks this before routing each EGFX batch and clears it
+    /// when the connection ends. Shared with the AVC stall watchdog.
+    demigrate_request: Arc<AtomicBool>,
     /// The client advertised an EGFX capability set newer than Windows App for
     /// macOS does, so its zero decode+render time doesn't mean "not presenting"
     /// and blank recovery stays off for this connection ([`advertises_egfx_beyond_mac_client`]).
@@ -4747,6 +4750,7 @@ impl Gfx {
             need_keyframe: true,
             client_supports_avc: false,
             progressive_allowed: self.progressive_allowed,
+            demigrate_request: self.demigrate_request.clone(),
             progressive: None,
             newer_egfx_client: false,
             egfx_up_to_v10_6: false,
@@ -4960,6 +4964,11 @@ impl GraphicsPipelineHandler for GfxHandler {
                 && ctx.progressive_allowed
                 && progressive_output::supported(negotiated)
             {
+                // Soft-Sync can move the whole channel, even before codec
+                // selection with dual tunnels. Pin graphics to TCP before
+                // publishing readiness. Never clear a watchdog fallback
+                // on re-advertisement or resize.
+                ctx.demigrate_request.store(true, Ordering::Relaxed);
                 ctx.encoder = None;
                 ctx.surface_id = None;
                 ctx.start_clocks(Instant::now());
@@ -4968,6 +4977,7 @@ impl GraphicsPipelineHandler for GfxHandler {
                 ctx.need_keyframe = true;
                 info!(
                     ?negotiated,
+                    transport = "TCP",
                     "EGFX channel ready (RemoteFX Progressive active)"
                 );
             } else if ctx.client_supports_avc {
@@ -8834,6 +8844,7 @@ mod tests {
         handler.on_ready(&avc_ready());
         assert!(gfx.pipeline_ready());
         assert!(!gfx.progressive_active());
+        assert!(!gfx.demigrate_request.load(Ordering::Relaxed));
         assert!(!gfx.pipeline_pending());
 
         // A client without AVC420 is declined before `on_ready`: upstream then
@@ -8874,7 +8885,9 @@ mod tests {
         assert!(!gfx.pipeline_ready());
         assert!(handler.accept_capabilities(&supported));
         assert!(!gfx.progressive_active());
+        assert!(!gfx.demigrate_request.load(Ordering::Relaxed));
         handler.on_ready(&supported);
+        assert!(gfx.demigrate_request.load(Ordering::Relaxed));
         assert!(gfx.pipeline_ready());
         assert!(gfx.progressive_active());
         assert!(gfx.progressive_repaint_pending(false));

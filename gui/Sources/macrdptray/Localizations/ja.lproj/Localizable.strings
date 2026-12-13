@@ -185,7 +185,7 @@
 "UDP multitransport" = "UDP マルチトランスポート";
 "Offer UDP multitransport" = "UDP マルチトランスポートを許可";
 "Move video onto UDP (experimental, clean link only)" = "UDP でビデオを送信（試験中、安定回線のみ）";
-"Moving video onto the reliable UDP tunnel helps on a clean, low-latency link. Under packet loss the picture can stall for a few seconds until it moves back to TCP. Auto-enables H.264. High-latency links never get UDP." = "安定した低遅延の回線では、再送機能付き UDP トンネルによって映像転送を改善できます。パケット損失時は TCP に戻るまで数秒間、映像が止まることがあります。H.264 が自動的に有効になります。遅延の大きい回線では UDP を使いません。";
+"Enables H.264 and allows it to use reliable UDP on low-latency links. Packet loss can stall the picture for a few seconds before it returns to TCP. Progressive always uses TCP." = "H.264 を有効にし、低遅延の回線で信頼性のある UDP を使えるようにします。パケット損失時は TCP に戻るまで数秒間映像が止まる場合があります。Progressive は常に TCP を使います。";
 "Diagnostics" = "診断";
 "Live statistics endpoint" = "リアルタイム統計用ソケット";
 "Show live video bitrate, link RTT and frame rate in Status. Only your account can read the private socket. Nothing is written to disk. Click Apply to enable." = "「状態」でビデオのビットレート、往復時間、フレームレートを確認できます。自分のアカウントのみが読み取れる専用ソケットを使い、ディスクには書き込みません。「適用」で有効になります。";

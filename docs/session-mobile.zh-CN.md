@@ -60,13 +60,12 @@ macOS 仍共用登录会话。服务过滤普通本地键鼠事件，但安全�
 
 ## 验证移动端
 
-在 Media 中保持 H.264 和 RemoteFX Progressive 开启。单屏、BGRA 采集、EGFX 走 TCP 时，新路径默认可用。对应的配置如下，已有设置符合条件时不用修改。
+在 Media 中保持 H.264 和 RemoteFX Progressive 开启。单屏、BGRA 采集时，支持的客户端默认可用。两个 UDP 开关可以同时开启，H.264 可使用 UDP，Progressive 画面仍走 TCP。对应的配置如下，已有设置符合条件时不用修改。
 
 ```ini
 ENABLE_H264=1
 MULTI_MONITOR=0
 CAPTURE_NV12=0
-UDP_MIGRATE_EGFX=0
 DISABLE_PROGRESSIVE=0
 ```
 

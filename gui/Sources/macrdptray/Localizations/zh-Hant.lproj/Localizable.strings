@@ -185,7 +185,7 @@
 "UDP multitransport" = "UDP 多重傳輸";
 "Offer UDP multitransport" = "允許使用 UDP 多重傳輸";
 "Move video onto UDP (experimental, clean link only)" = "透過 UDP 傳送影片（實驗性，僅適用於穩定網路）";
-"Moving video onto the reliable UDP tunnel helps on a clean, low-latency link. Under packet loss the picture can stall for a few seconds until it moves back to TCP. Auto-enables H.264. High-latency links never get UDP." = "在低延遲且穩定的網路上，使用可靠 UDP 通道可改善影片傳輸。發生封包遺失時，畫面可能停頓幾秒後才切回 TCP。此選項會自動啟用 H.264。高延遲網路不會使用 UDP。";
+"Enables H.264 and allows it to use reliable UDP on low-latency links. Packet loss can stall the picture for a few seconds before it returns to TCP. Progressive always uses TCP." = "自動啟用 H.264，允許在低延遲網路上透過可靠 UDP 傳輸 H.264 影片。封包遺失時畫面可能停頓幾秒再切回 TCP。Progressive 一律使用 TCP。";
 "Diagnostics" = "診斷";
 "Live statistics endpoint" = "即時統計介面";
 "Show live video bitrate, link RTT and frame rate in Status. Only your account can read the private socket. Nothing is written to disk. Click Apply to enable." = "在「狀態」中查看即時影片位元率、網路往返延遲和影格率。統計資料透過只有你的帳號可讀取的私有通訊端提供，不會寫入磁碟。按「套用」後生效。";

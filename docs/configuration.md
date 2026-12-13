@@ -122,8 +122,9 @@ packaging side, see [../packaging/README.md](../packaging/README.md).
 --no-h264                 Send legacy bitmaps only (ENABLE_H264=0). By default
                           macrdp offers H.264 over EGFX and can use RemoteFX
                           Progressive if the client disables AVC on EGFX 10.4–10.7.
-                          Progressive requires MULTI_MONITOR, CAPTURE_NV12 and
-                          UDP_MIGRATE_EGFX all off. To disable just Progressive,
+                          Progressive requires MULTI_MONITOR and CAPTURE_NV12 off.
+                          It uses TCP even with UDP_MIGRATE_EGFX=1.
+                          To disable just Progressive,
                           set DISABLE_PROGRESSIVE=1 in config.env or export
                           MACRDP_DISABLE_PROGRESSIVE=1 for the CLI.
                           --enable-h264 is still accepted and does nothing.

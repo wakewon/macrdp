@@ -367,7 +367,8 @@ client.
 `RemoteFX Progressive active` or `legacy BitmapUpdate` after you connect. Windows App on
 an iPad or Android device can request different video settings from Windows App on a Mac.
 For Progressive, leave *Use all of the client's monitors* off and use the default capture
-and TCP video settings. If Progressive causes display problems, set `DISABLE_PROGRESSIVE=1`
+settings. Progressive uses TCP even when UDP video is enabled for H.264.
+If Progressive causes display problems, set `DISABLE_PROGRESSIVE=1`
 in `config.env` to use legacy bitmaps for all clients that disable H.264. See
 [Video](video.md#choosing-a-video-codec) for details. Heavy work on the Mac itself, such as
 a big compile, can also slow the session.
