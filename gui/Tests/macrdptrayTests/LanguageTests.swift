@@ -56,6 +56,7 @@ final class LanguageTests: XCTestCase {
     }
 
     func testSystemLanguageHonorsPreferredOrderScriptAndRegion() {
+        XCTAssertEqual(Language.system.resolved(preferred: ["de"], available: ["ja", "en"]), .english)
         for (tags, choice): ([String], Language) in [
             (["fr-FR", "zh_HK", "en"], .traditional), (["zh-TW"], .traditional),
             (["zh-Hans-TW"], .simplified), (["zh-Hant-CN"], .traditional),

@@ -48,8 +48,10 @@ struct Language: RawRepresentable, Hashable, Identifiable {
     func resolved(preferred: [String] = Locale.preferredLanguages, available: [String] = tags) -> Language {
         guard self == .system else { return self }
         let tags = preferred.map { $0.replacingOccurrences(of: "_", with: "-") }
+        // Foundation can return the first available language when none match.
+        let candidates = ["en"] + available.filter { $0 != "en" }
         guard !tags.isEmpty, let tag = Bundle.preferredLocalizations(
-            from: available, forPreferences: tags
+            from: candidates, forPreferences: tags
         ).first else { return .english }
         return Language(rawValue: tag) ?? .english
     }
