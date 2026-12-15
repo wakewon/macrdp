@@ -193,7 +193,10 @@ impl Privacy {
         let cover = stage("restore cover", 20, move || privacy.cover_capture()).await;
         let cover_failed = !matches!(cover, Ok(Ok(())));
         if cover_failed {
-            tracing::error!(?cover, "cover lost; requesting a lock before releasing capture");
+            tracing::error!(
+                ?cover,
+                "cover lost; requesting a lock before releasing capture"
+            );
         }
         let privacy = self.clone();
         let released = stage("release capture", 8, move || {
@@ -244,7 +247,11 @@ async fn stage<T: Send + 'static>(
     let result = match tokio::time::timeout(Duration::from_secs(seconds), &mut task).await {
         Ok(result) => result,
         Err(_) => {
-            tracing::error!(name, seconds, "slow console recovery; retaining display guards");
+            tracing::error!(
+                name,
+                seconds,
+                "slow console recovery; retaining display guards"
+            );
             task.await
         }
     };
