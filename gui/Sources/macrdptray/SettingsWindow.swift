@@ -357,9 +357,11 @@ private struct DisplayTab: View {
     var body: some View {
         Form {
             Section(L("Virtual display")) {
-                Toggle(L("Headless virtual display"), isOn: model.boolBinding("VIRTUAL_DISPLAY"))
-                Text(L("The display follows the client's size. Resolution is the fallback when resizing is disabled or the client supplies no size. Plain sessions remove the display on disconnect."))
-                    .font(.caption).foregroundColor(.secondary)
+                // Keep captions inside each toggle so the grouped form wraps them.
+                Toggle(isOn: model.boolBinding("VIRTUAL_DISPLAY")) {
+                    Text(L("Headless virtual display"))
+                    Text(L("The display follows the client's size. Resolution is the fallback when resizing is disabled or the client supplies no size. Plain sessions remove the display on disconnect."))
+                }
                 Picker(L("Resolution"), selection: Binding(
                     get: { model.resolution }, set: { model.setResolution($0) })) {
                     ForEach(AppController.resolutions, id: \.2) { w, h, label in
@@ -367,25 +369,25 @@ private struct DisplayTab: View {
                     }
                 }
                 .disabled(!model.bool("VIRTUAL_DISPLAY"))
-                Toggle(L("Move windows to the remote session while connected"),
-                       isOn: model.moveWindowsBinding)
-                    .disabled(!model.bool("VIRTUAL_DISPLAY") || model.windowMoveRequired)
-                Text(model.windowMoveRequired
-                    ? L("Detaching physical screens automatically moves windows to the remote display.")
-                    : L("Gather windows on connect and return them to the Mac on disconnect. Even when off, macOS may move windows when the display disappears."))
-                    .font(.caption).foregroundColor(.secondary)
-                Toggle(L("Make the remote display the main one while connected"),
-                       isOn: model.boolBinding("MAIN_DISPLAY_WHILE_CONNECTED"))
-                    .disabled(!model.bool("VIRTUAL_DISPLAY") || model.primaryMode != "none")
-                Text(L("The Dock, menu bar and new windows appear remotely. Moving existing windows is optional. The Mac's screen stays on as a second display."))
-                    .font(.caption).foregroundColor(.secondary)
-                Toggle(L("Use all of the client's monitors (experimental)"),
-                       isOn: model.boolBinding("MULTI_MONITOR"))
-                    .disabled(!model.multiMonitorAllowed)
-                Text(model.multiMonitorAllowed
-                    ? L("Using multiple displays in mstsc or Windows App creates one virtual display per client screen at 1×. A single Retina display still uses 2× when HiDPI is enabled.")
-                    : L("Needs the headless virtual display and “Keep local screen on” below."))
-                    .font(.caption).foregroundColor(.secondary)
+                Toggle(isOn: model.moveWindowsBinding) {
+                    Text(L("Move windows to the remote session while connected"))
+                    Text(model.windowMoveRequired
+                        ? L("Detaching physical screens automatically moves windows to the remote display.")
+                        : L("Gather windows on connect and return them to the Mac on disconnect. Even when off, macOS may move windows when the display disappears."))
+                }
+                .disabled(!model.bool("VIRTUAL_DISPLAY") || model.windowMoveRequired)
+                Toggle(isOn: model.boolBinding("MAIN_DISPLAY_WHILE_CONNECTED")) {
+                    Text(L("Make the remote display the main one while connected"))
+                    Text(L("The Dock, menu bar and new windows appear remotely. Moving existing windows is optional. The Mac's screen stays on as a second display."))
+                }
+                .disabled(!model.bool("VIRTUAL_DISPLAY") || model.primaryMode != "none")
+                Toggle(isOn: model.boolBinding("MULTI_MONITOR")) {
+                    Text(L("Use all of the client's monitors (experimental)"))
+                    Text(model.multiMonitorAllowed
+                        ? L("Using multiple displays in mstsc or Windows App creates one virtual display per client screen at 1×. A single Retina display still uses 2× when HiDPI is enabled.")
+                        : L("Needs the headless virtual display and “Keep local screen on” below."))
+                }
+                .disabled(!model.multiMonitorAllowed)
             }
             Section(L("Primary screen (while connected)")) {
                 Picker(L("Physical panel"), selection: Binding(
@@ -583,10 +585,11 @@ private struct AdvancedTab: View {
         Group {
             Section(L("UDP multitransport")) {
                 Toggle(L("Offer UDP multitransport"), isOn: model.boolBinding("ENABLE_UDP_MULTITRANSPORT"))
-                Toggle(L("Move video onto UDP (experimental, clean link only)"), isOn: model.boolBinding("UDP_MIGRATE_EGFX"))
-                    .disabled(!model.bool("ENABLE_UDP_MULTITRANSPORT"))
-                Text(L("Enables H.264 and allows it to use reliable UDP on low-latency links. Packet loss can stall the picture for a few seconds before it returns to TCP. Progressive always uses TCP."))
-                    .font(.caption).foregroundColor(.secondary)
+                Toggle(isOn: model.boolBinding("UDP_MIGRATE_EGFX")) {
+                    Text(L("Move video onto UDP (experimental, clean link only)"))
+                    Text(L("Enables H.264 and allows it to use reliable UDP on low-latency links. Packet loss can stall the picture for a few seconds before it returns to TCP. Progressive always uses TCP."))
+                }
+                .disabled(!model.bool("ENABLE_UDP_MULTITRANSPORT"))
             }
             Section(L("Diagnostics")) {
                 Toggle(L("Live statistics endpoint"), isOn: model.boolBinding("STATS_ENDPOINT"))
