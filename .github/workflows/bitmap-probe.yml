@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: [macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
@@ -21,6 +21,7 @@ jobs:
         with:
           toolchain: '1.95.0'
           components: rustfmt
+          target: aarch64-apple-darwin
       - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
         with:
           workspaces: |
@@ -32,14 +33,16 @@ jobs:
         run: |
           bash probe/prepare.sh
           cargo build --release --manifest-path probe/Cargo.toml
+          cargo build --release --manifest-path probe/Cargo.toml --target aarch64-apple-darwin
+          cp probe/target/aarch64-apple-darwin/release/bitmap-probe probe/target/release/bitmap-probe-arm
           cargo fmt --all
           git diff -- src > format.patch
-          shasum -a 256 probe/target/release/bitmap-probe > hash.txt
+          shasum -a 256 probe/target/release/bitmap-probe-arm > hash.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: probe-${{ matrix.os }}
           path: |
-            probe/target/release/bitmap-probe
+            probe/target/release/bitmap-probe-arm
             hash.txt
             format.patch
       - name: Replay 4K damage and encode
