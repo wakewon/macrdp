@@ -295,7 +295,7 @@ mod tests {
             (1440, 900),
             (1920, 1080),
         ] {
-            let displays = AttachedDisplays::attach(
+            let mut displays = AttachedDisplays::attach(
                 (w, h),
                 false,
                 1,
@@ -334,8 +334,20 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(200));
                 observed.extend(profiles().difference(&start).cloned());
             }
+            // Default service lifetime, including an idle menu disconnect.
+            displays.park();
+            assert_eq!(target.id(), None);
+            assert!(screens().iter().any(|s| s.0 == id));
+            displays.resume();
+            displays.ready();
+            assert_eq!(target.id(), Some(id));
             let retained = displays.primary.clone();
-            drop(displays);
+            if w == 1200 {
+                displays.park();
+                assert!(displays.disconnect(), "menu release was not confirmed");
+            } else {
+                drop(displays);
+            }
             assert_eq!(retained.lock().unwrap().handle_id(), 0);
             assert_eq!(target.id(), None);
             for _ in 0..40 {
