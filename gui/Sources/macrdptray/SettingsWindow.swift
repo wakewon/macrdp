@@ -69,8 +69,7 @@ extension AppController {
         settingsWindowController?.show()
     }
 
-    /// Open the Settings window (if needed) and navigate it to a section — the
-    /// action behind the main-menu L("Section") items.
+    /// Open Settings at the section selected from the main menu.
     @objc func selectSection(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String,
               let s = SettingsSection(rawValue: raw) else { return }
