@@ -285,8 +285,8 @@ packaging side, see [../packaging/README.md](../packaging/README.md).
                           appear in macrdp.log. Self-rotating. MACRDP_AUDIT_JSON=1
                           enables it at the default <log-dir>/macrdp-audit.log.
                           Config: AUDIT_FILE. See docs/siem-forwarding.md.
---virtual-display         Attach a display after authentication and release
-                          it on disconnect. Requires --width and --height.
+--virtual-display         Keep a virtual display across connections.
+                          Requires --width and --height.
 --make-primary            Give the virtual display the menu bar while connected.
                           For automatic window gathering too, use
                           --main-display-while-connected instead.
@@ -453,7 +453,7 @@ notes in `docs/known-quirks.md` for the full story and the tuning history.
 
 ## Headless mode
 
-`--virtual-display --width W --height H` attaches a display to the logged-in Mac desktop after authentication. Plain sessions release the display on every disconnect, so macOS can move its windows to the Mac. Hiding modes follow the lock policy below. This uses the undocumented `CGVirtualDisplay*` API.
+`--virtual-display --width W --height H` attaches a display at startup once permissions are ready. By default it remains attached until the service exits. Disconnect it from the menu while idle to remove it until the next connection. Hiding modes follow the lock policy below. This uses the undocumented `CGVirtualDisplay*` API.
 
 By default the client chooses the size at connect and can resize the same display mid-session. The required dimensions (`VD_WIDTH` and `VD_HEIGHT` in `config.env`) are the fallback. To keep the display size fixed when a client rotates or resizes its window, add `--no-client-resolution` (`EXTRA_FLAGS="--no-client-resolution"`). For dynamic sizing with a ceiling, use `--max-client-size WxH` (`MAX_CLIENT_SIZE`).
 
@@ -473,7 +473,7 @@ Switching to Detach or either Blank mode in the controller initially enables loc
 
 - **`LOCK_ON_DISCONNECT=0` (explicit opt-out in this preview)** keeps the display and guards for a 2.5 s reconnect grace. Local input and physical screens then return. By default the virtual display keeps its windows. With `RESTORE_WINDOWS_ON_DISCONNECT=1`, Detach and both Blank modes remove it after returning windows if Accessibility reports no remaining app windows on the virtual screens. The menu offers **Disconnect Virtual Display** while a display is retained. This can expose windows locally. The console is still usable and **not locked**.
 - **`LOCK_ON_DISCONNECT=1`** keeps the guards for an additional `LOCK_ON_DISCONNECT_DELAY_MS` (default 22500, total about 25 s). An in-progress handshake can extend this by up to 30 s. Two consecutive locked readings confirm the lock. After two failed attempts macrdp logs an error, retains the virtual display and restores the local console, which may still be unlocked. Set Require password to Immediately for the screen saver fallback.
-- **`RELEASE_DISPLAY_AFTER_LOCK=1`** (default) disconnects the virtual display after a confirmed disconnect lock. Set it to `0` (`--keep-display-after-lock`) to keep the display and its windows for the next connection. You can still disconnect it from the menu bar. This setting has no effect when disconnect locking is off or when sharing a plain virtual display.
+- **`RELEASE_DISPLAY_AFTER_LOCK=1`** (`--release-display-after-lock`, default off) creates the display on connection and disconnects it after a confirmed disconnect lock. Turning off automatic locking in the controller clears this option. You can still disconnect it from the menu bar. This setting has no effect when disconnect locking is off or when sharing a plain virtual display.
 - **`AUTO_UNLOCK=1`** allows automatic password entry on each authenticated connection, including reconnects and takeovers. Only one client can control the console. A new authenticated client replaces the old one. Automatic unlock runs only if the Mac is locked and protection and capture are ready. With both off the console keeps its current lock state during normal transitions. Neither option applies to plain virtual displays.
 
 Failed setup and orderly shutdown respect the disconnect lock setting. Loss of physical protection still triggers an emergency lock request. If the capture shield cannot be restored, macrdp requests a lock before releasing capture and checks again afterwards. An emergency lock with disconnect locking off keeps the virtual desktop parked. A slow system call can delay recovery. macrdp skips automatic restart for a stuck panel while a virtual display is parked because restarting could move its windows onto the console. Hardware and macOS determine how quickly detached screens return.

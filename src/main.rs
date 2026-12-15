@@ -335,9 +335,9 @@ struct Args {
     #[arg(long)]
     allow_sleep: bool,
 
-    /// Attach a display after authentication. Plain sessions release it on
-    /// disconnect. Hiding modes retain it without a confirmed lock. macOS
-    /// may move windows as the display is added, resized or removed.
+    /// Attach a virtual display for the lifetime of the server. Disconnect
+    /// it manually while idle or opt into --release-display-after-lock.
+    /// macOS may move windows as the display is added, resized or removed.
     ///
     /// Requires --width and --height (the virtual display has no
     /// "native" size to fall back to). Backed by undocumented
@@ -455,10 +455,10 @@ struct Args {
     #[arg(long, conflicts_with = "lock_on_disconnect")]
     no_lock_on_disconnect: bool,
 
-    /// Keep the virtual desktop attached after a confirmed disconnect lock.
-    /// Detach and Blank only. Config: RELEASE_DISPLAY_AFTER_LOCK=0.
+    /// Disconnect the virtual display after a confirmed disconnect lock.
+    /// Detach and Blank only. Config: RELEASE_DISPLAY_AFTER_LOCK=1.
     #[arg(long)]
-    keep_display_after_lock: bool,
+    release_display_after_lock: bool,
 
     /// EXPERIMENTAL, opt-in. Type the account password into the lock screen
     /// when an RDP client connects while the local session is locked — any
@@ -2279,7 +2279,12 @@ fn spawn_primary_overlay_watcher(
         let mut main = None;
         let mut failures = 0;
         let mut disconnected = None;
-        let mut offer: Option<parked_display::Offer> = None;
+        let mut offer = tracker
+            .parked
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|_| parked_display::Offer::publish());
         loop {
             if let Some(idle) = &offer {
                 tokio::select! {
@@ -2342,7 +2347,7 @@ fn spawn_primary_overlay_watcher(
                     );
                     privacy
                         .finish(end, |outcome| {
-                            if outcome.should_release(tracker.keep_display_after_lock) {
+                            if outcome.should_release(tracker.release_display_after_lock) {
                                 drop(displays.take());
                             } else {
                                 // Detach implies gathering on connect only. Returning
@@ -2364,10 +2369,17 @@ fn spawn_primary_overlay_watcher(
                         main_display::restore();
                     }
                     drop(main.take());
-                    drop(displays.take());
+                    retained = displays.take();
+                    if let Some(parked) = &mut retained {
+                        parked.park();
+                    }
                 }
                 if let Some(parked) = retained {
-                    if parked_display::keep(connected && restore, || {
+                    let return_windows = connected && restore;
+                    if tracker.privacy.is_none() && return_windows {
+                        restore_gather_windows(physical);
+                    }
+                    if parked_display::keep(tracker.privacy.is_some() && return_windows, || {
                         #[cfg(target_os = "macos")]
                         {
                             input::return_windows(physical, &parked)
@@ -2756,8 +2768,8 @@ fn args_from_config(path: &Path) -> Result<Args> {
     {
         argv.push("--no-lock-on-disconnect".into());
     }
-    if get("RELEASE_DISPLAY_AFTER_LOCK", "1") == "0" {
-        argv.push("--keep-display-after-lock".into());
+    if on("RELEASE_DISPLAY_AFTER_LOCK", false) {
+        argv.push("--release-display-after-lock".into());
     }
     if on("AUTO_UNLOCK", false) {
         argv.push("--auto-unlock".into());
@@ -3313,7 +3325,8 @@ async fn async_main() -> Result<()> {
     let mut session_tracker = capture::SessionTracker::default();
     session_tracker.follow_windows = args.follow_windows();
     session_tracker.restore_windows = args.restore_windows_on_disconnect;
-    session_tracker.keep_display_after_lock = args.keep_display_after_lock;
+    session_tracker.release_display_after_lock =
+        lock_activity.is_some() && args.release_display_after_lock;
     // Shared slots so the signal handler and the session-transition
     // watcher can drop the display RAII guards before process::exit and
     // actually restore the user's setup. Populated later if the
@@ -3493,7 +3506,7 @@ async fn async_main() -> Result<()> {
     #[cfg(target_os = "macos")]
     let permission_activity = permissions::ActivityHook::default();
     #[cfg(target_os = "macos")]
-    {
+    let permissions_ready = {
         if !args.allow_sleep {
             let _ = prevent_sleep(if headless { "-ims" } else { "-dimsu" });
         }
@@ -3501,13 +3514,12 @@ async fn async_main() -> Result<()> {
             session_tracker.clone(),
             permission_activity.clone(),
             shutdown,
-        );
-    }
+        )
+    };
     #[cfg(not(target_os = "macos"))]
     tracing::warn!("Built for a non-macOS target — capture is a static-rectangle stub.");
 
-    // Keep only the configured fallback size while idle. Creation waits
-    // until the accepted session has negotiated its size and HiDPI scale.
+    // Use the configured size until the client negotiates a new size.
     let configured_virtual_size = if args.virtual_display {
         let width = args
             .width
@@ -3532,18 +3544,6 @@ async fn async_main() -> Result<()> {
         Some(VdHidpiArg::On) => virtual_display::HidpiPolicy::On,
         Some(VdHidpiArg::Auto) => virtual_display::HidpiPolicy::Auto(client_scale_factor.clone()),
     };
-    if args.virtual_display {
-        let auto_unlock = headless && args.auto_unlock && !args.skip_auth;
-        spawn_primary_overlay_watcher(
-            session_tracker.clone(),
-            args.main_display_while_connected,
-            auto_unlock.then(|| Arc::clone(&password)),
-        );
-        if args.make_primary && args.restore_windows_on_disconnect && !headless {
-            warn!("--make-primary is ignored with --restore-windows-on-disconnect in plain mode");
-        }
-    }
-
     let cert_dir = match args.cert_dir.clone() {
         Some(p) => p,
         None => default_cert_dir()?,
@@ -3861,6 +3861,26 @@ async fn async_main() -> Result<()> {
             None
         },
     };
+
+    if args.virtual_display {
+        // A parked desktop blocks the automatic restart after a grant.
+        // Defer creation during onboarding or with per-session release.
+        #[cfg(target_os = "macos")]
+        if permissions_ready && !session_tracker.release_display_after_lock {
+            let mut idle = display.attach_display(&session_tracker, (width, height), false)?;
+            idle.park();
+            *session_tracker.parked.lock().unwrap() = Some(idle);
+        }
+        let auto_unlock = headless && args.auto_unlock && !args.skip_auth;
+        spawn_primary_overlay_watcher(
+            session_tracker.clone(),
+            args.main_display_while_connected,
+            auto_unlock.then(|| Arc::clone(&password)),
+        );
+        if args.make_primary && args.restore_windows_on_disconnect && !headless {
+            warn!("--make-primary is ignored with --restore-windows-on-disconnect in plain mode");
+        }
+    }
 
     // Shared cell the server fills with the connecting client's keyboard-layout
     // id, for auto-detecting a non-US layout when --keyboard-layout isn't given.
@@ -4512,18 +4532,18 @@ mod config_tests {
     }
 
     #[test]
-    fn release_after_lock_defaults_on_and_does_not_change_locking() {
-        for (setting, keep) in [
+    fn release_after_lock_defaults_off_and_does_not_change_locking() {
+        for (setting, release) in [
             ("", false),
-            ("RELEASE_DISPLAY_AFTER_LOCK=1", false),
-            ("RELEASE_DISPLAY_AFTER_LOCK=0", true),
+            ("RELEASE_DISPLAY_AFTER_LOCK=1", true),
+            ("RELEASE_DISPLAY_AFTER_LOCK=0", false),
             ("RELEASE_DISPLAY_AFTER_LOCK=invalid", false),
         ] {
             let body = format!("VIRTUAL_DISPLAY=1\nPRIMARY_MODE=detach\n{setting}\n");
             let path = write_temp("release_after_lock", &body);
             let args = args_from_config(&path).unwrap();
             fs::remove_file(&path).ok();
-            assert_eq!(args.keep_display_after_lock, keep);
+            assert_eq!(args.release_display_after_lock, release);
             assert!(!args.no_lock_on_disconnect);
         }
     }

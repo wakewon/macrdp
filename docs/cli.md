@@ -28,8 +28,8 @@ Useful CLI flags (see `src/main.rs::Args` for the full set):
                           #   are required as fallback dimensions (VD_WIDTH and
                           #   VD_HEIGHT). Add --no-client-resolution to fix the
                           #   session at this size.
---virtual-display         # Attach a display at the negotiated size after
-                          #   authentication. Plain sessions release it on disconnect.
+--virtual-display         # Attach a display at startup and reuse it across sessions.
+                          #   Disconnect it from the menu while idle.
                           #   macOS may move windows as screens change. The
                           #   display identity is reused across connections.
 --make-primary            # Give the virtual display the menu bar while connected.
@@ -232,9 +232,9 @@ MACRDP_MODS_RESYNC_IDLE_MS=10000  # env-only: after this many ms with no input,
                           #   the 2.5 s grace. Handshake extension capped at 30 s.
                           #   Two failed attempts restore local input and screens
                           #   but keep the virtual display. No lock on takeover.
---keep-display-after-lock # Keep the virtual display and its windows after a
+--release-display-after-lock # Disconnect the virtual display after a
                           #   confirmed disconnect lock. Detach and Blank only.
-                          #   Config RELEASE_DISPLAY_AFTER_LOCK=0 (default 1).
+                          #   Config RELEASE_DISPLAY_AFTER_LOCK=1 (default 0).
 --no-lock-on-disconnect   # Keep the virtual display and restore local controls
                           #   after the 2.5 s protected reconnect grace.
 --auto-unlock             # EXPERIMENTAL, opt-in (default OFF; config AUTO_UNLOCK=1).

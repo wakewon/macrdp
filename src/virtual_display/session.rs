@@ -153,6 +153,13 @@ impl AttachedDisplays {
     }
 
     pub fn park(&mut self) {
+        // Extra monitors belong to the client's layout, not the server.
+        if let Some(extras) = &self.extras {
+            extras
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .release_all();
+        }
         self.target.clear();
         *self
             .active_monitors

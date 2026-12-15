@@ -76,8 +76,8 @@ mod tests {
     #[test]
     fn keeping_a_locked_desktop_also_keeps_its_windows() {
         use crate::privacy::Return::{Keep, Locked, Protected, Unconfirmed};
-        assert!(Locked.should_release(false));
-        assert!(!Locked.should_release(true));
+        assert!(Locked.should_release(true));
+        assert!(!Locked.should_release(false));
         assert!(!may_return(true, true, Locked));
         for outcome in [Keep, Protected, Unconfirmed] {
             assert!(!outcome.should_release(false));

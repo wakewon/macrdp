@@ -294,8 +294,8 @@ pub enum Return {
 }
 
 impl Return {
-    pub fn should_release(self, keep_after_lock: bool) -> bool {
-        self == Self::Locked && !keep_after_lock
+    pub fn should_release(self, release_after_lock: bool) -> bool {
+        self == Self::Locked && release_after_lock
     }
 }
 

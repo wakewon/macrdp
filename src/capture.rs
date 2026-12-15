@@ -414,7 +414,7 @@ impl SharedDesktopSize {
 pub struct SessionTracker {
     pub follow_windows: bool,
     pub restore_windows: bool,
-    pub keep_display_after_lock: bool,
+    pub release_display_after_lock: bool,
     // Only accessed under the display gate. A parked display owns its
     // windows, never an input target, capture stream or physical barrier.
     pub parked: Arc<std::sync::Mutex<Option<crate::virtual_display::AttachedDisplays>>>,
@@ -1414,6 +1414,24 @@ impl RdpServerDisplay for CaptureDisplay {
 }
 
 impl CaptureDisplay {
+    pub(crate) fn attach_display(
+        &self,
+        tracker: &SessionTracker,
+        size: (u16, u16),
+        has_layout: bool,
+    ) -> anyhow::Result<crate::virtual_display::AttachedDisplays> {
+        crate::virtual_display::AttachedDisplays::attach(
+            size,
+            self.vd_hidpi.capable(),
+            session_ui_scale(has_layout, self.vd_hidpi.ui_scale()),
+            tracker.target.clone(),
+            self.active_monitors.clone(),
+            self.promotion.clone(),
+            self.multi_monitor,
+            self.main_display_while_connected,
+        )
+    }
+
     /// Queues a live resize. With --multi-monitor it also queues the
     /// single-monitor layout, so an earlier multi-monitor layout still
     /// waiting on the debounce can't be applied with this size.
@@ -2027,17 +2045,8 @@ impl CaptureDisplay {
                     let p = layout.monitors()[layout.primary()];
                     (p.width, p.height)
                 });
-            let scale = session_ui_scale(primary.is_some(), self.vd_hidpi.ui_scale());
-            *slot = Some(crate::virtual_display::AttachedDisplays::attach(
-                primary.unwrap_or_else(|| self.desktop_size.get()),
-                self.vd_hidpi.capable(),
-                scale,
-                tracker.target.clone(),
-                self.active_monitors.clone(),
-                self.promotion.clone(),
-                self.multi_monitor,
-                self.main_display_while_connected,
-            )?);
+            let size = primary.unwrap_or_else(|| self.desktop_size.get());
+            *slot = Some(self.attach_display(&tracker, size, primary.is_some())?);
         }
         if fresh {
             tracker.aborted.store(false, Ordering::SeqCst);
@@ -4791,7 +4800,7 @@ mod tests {
 
     #[cfg(not(target_os = "macos"))]
     #[tokio::test]
-    async fn virtual_display_survives_a_resize_but_a_reconnect_waits_for_its_release() {
+    async fn plain_display_survives_resize_and_disconnect_but_setup_waits_for_cleanup() {
         let tracker = SessionTracker::default();
         let displays = crate::virtual_display::AttachedDisplays::stub();
         let primary = Arc::downgrade(&displays.primary);
@@ -4815,6 +4824,9 @@ mod tests {
             .await
             .expect("disconnect cleanup completed");
         assert!(new.is_none());
+        let idle = tracker.parked.lock().unwrap().take().unwrap();
+        assert!(Arc::ptr_eq(&idle.primary, &primary.upgrade().unwrap()));
+        assert!(idle.disconnect());
         assert!(primary.upgrade().is_none());
     }
 
