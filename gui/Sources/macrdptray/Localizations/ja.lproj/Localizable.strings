@@ -308,7 +308,10 @@
 "Remaining windows may appear on the Mac." = "残っているウインドウが Mac に表示される場合があります。";
 "Could not disconnect the virtual display" = "仮想ディスプレイを切断できませんでした";
 "It may already have been removed or reused. Reopen the menu to check." = "仮想ディスプレイはすでに削除されたか、使用中です。メニューを開き直して確認してください。";
-"After 2.5 s the Mac becomes usable without locking. Returning windows may expose them locally. An explicit window return removes the display if it is empty. You can disconnect a retained display from the menu." = "切断から 2.5 秒後にロックせずに Mac を操作できます。戻したウインドウは Mac 上で見える場合があります。ウインドウを戻す設定では移動後に空と確認できた仮想ディスプレイを削除します。残った場合はメニューから切断できます。";
-"Only one client controls the Mac. Connecting or taking over does not trigger a lock. Automatic unlock only enters a password if the Mac is locked." = "Mac を操作できるクライアントは 1 台のみです。接続や引き継ぎでロックはかかりません。自動ロック解除はロック中にのみパスワードを入力します。";
 "Return windows to the Mac on disconnect" = "切断時にウインドウを Mac に戻す";
-"The virtual display is removed after a confirmed lock (about 25 s by default). If locking fails, it stays attached and the Mac may be unlocked." = "ロック確認後に仮想ディスプレイを削除します（通常約 25 秒後）。失敗すると仮想ディスプレイは残り、Mac はロックされていない場合があります。";
+"Disconnect the virtual display after locking" = "ロック後に仮想ディスプレイを切断";
+"Locks after about 25 seconds by default. If locking fails, the virtual display stays connected." = "標準では約25秒後にロックします。失敗した場合は仮想ディスプレイを維持します。";
+"After 2.5 seconds, anyone at the Mac may see and use the desktop." = "切断から2.5秒後、Mac の前にいる人がデスクトップを見たり操作したりできる場合があります。";
+"Windows stay on the virtual display. You can disconnect it from the menu bar." = "ウインドウは仮想ディスプレイに残ります。メニューバーから切断できます。";
+"Enters your password only if the Mac is locked, including on handoff." = "別の端末からの引き継ぎ時も、Mac がロック中の場合にのみパスワードを入力します。";
+"Gather windows on connection. They stay on the virtual display after locking." = "接続時にウインドウを仮想ディスプレイに移動し、ロック後もそのままにします。";

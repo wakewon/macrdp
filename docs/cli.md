@@ -232,6 +232,9 @@ MACRDP_MODS_RESYNC_IDLE_MS=10000  # env-only: after this many ms with no input,
                           #   the 2.5 s grace. Handshake extension capped at 30 s.
                           #   Two failed attempts restore local input and screens
                           #   but keep the virtual display. No lock on takeover.
+--keep-display-after-lock # Keep the virtual display and its windows after a
+                          #   confirmed disconnect lock. Detach and Blank only.
+                          #   Config RELEASE_DISPLAY_AFTER_LOCK=0 (default 1).
 --no-lock-on-disconnect   # Keep the virtual display and restore local controls
                           #   after the 2.5 s protected reconnect grace.
 --auto-unlock             # EXPERIMENTAL, opt-in (default OFF; config AUTO_UNLOCK=1).

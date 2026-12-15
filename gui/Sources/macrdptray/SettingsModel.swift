@@ -209,6 +209,22 @@ final class SettingsModel: ObservableObject {
         normalize()
     }
 
+    // Retain the user's preference across changes to the parent settings.
+    var disconnectLockEnabled: Bool {
+        primaryMode != "none" && draft["LOCK_ON_DISCONNECT"] != "0"
+    }
+
+    var releaseAfterLock: Bool {
+        disconnectLockEnabled && draft["RELEASE_DISPLAY_AFTER_LOCK"] != "0"
+    }
+
+    var releaseAfterLockBinding: Binding<Bool> {
+        Binding(get: { self.releaseAfterLock }, set: { value in
+            guard self.disconnectLockEnabled else { return }
+            self.setBool("RELEASE_DISPLAY_AFTER_LOCK", value)
+        })
+    }
+
     // MARK: - Virtual-display resolution
 
     var resolution: String {

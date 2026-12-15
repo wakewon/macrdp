@@ -414,6 +414,7 @@ impl SharedDesktopSize {
 pub struct SessionTracker {
     pub follow_windows: bool,
     pub restore_windows: bool,
+    pub keep_display_after_lock: bool,
     // Only accessed under the display gate. A parked display owns its
     // windows, never an input target, capture stream or physical barrier.
     pub parked: Arc<std::sync::Mutex<Option<crate::virtual_display::AttachedDisplays>>>,

@@ -293,6 +293,12 @@ pub enum Return {
     Unconfirmed,
 }
 
+impl Return {
+    pub fn should_release(self, keep_after_lock: bool) -> bool {
+        self == Self::Locked && !keep_after_lock
+    }
+}
+
 // Only an actual loss of protection overrides a disabled disconnect lock.
 // Emergency locking alone never opts the user into returning windows.
 fn decide_return(configured: bool, emergency: bool, mut attempt: impl FnMut() -> bool) -> Return {

@@ -71,6 +71,18 @@ mod tests {
     use tokio::{io::AsyncWriteExt, net::UnixStream};
 
     #[test]
+    fn keeping_a_locked_desktop_also_keeps_its_windows() {
+        use crate::privacy::Return::{Keep, Locked, Protected, Unconfirmed};
+        assert!(Locked.should_release(false));
+        assert!(!Locked.should_release(true));
+        assert!(!may_return(true, true, Locked));
+        for outcome in [Keep, Protected, Unconfirmed] {
+            assert!(!outcome.should_release(false));
+            assert!(!outcome.should_release(true));
+        }
+    }
+
+    #[test]
     fn only_an_explicit_verified_return_retires_an_unlocked_display() {
         use crate::privacy::Return::{Keep, Protected, Unconfirmed};
         assert!(!may_return(true, false, Keep));

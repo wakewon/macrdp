@@ -308,7 +308,10 @@
 "Remaining windows may appear on the Mac." = "虛擬顯示器上的視窗可能會在本機顯示。";
 "Could not disconnect the virtual display" = "無法中斷虛擬顯示器連線";
 "It may already have been removed or reused. Reopen the menu to check." = "虛擬顯示器可能已移除或正在使用。請重新開啟選單查看。";
-"After 2.5 s the Mac becomes usable without locking. Returning windows may expose them locally. An explicit window return removes the display if it is empty. You can disconnect a retained display from the menu." = "中斷 2.5 秒後，本機無需解鎖即可操作。移回的視窗可能在本機顯示。選擇移回視窗後，確認虛擬顯示器為空時會將它移除。也可從選單中斷保留的虛擬顯示器連線。";
-"Only one client controls the Mac. Connecting or taking over does not trigger a lock. Automatic unlock only enters a password if the Mac is locked." = "同時僅允許一個用戶端控制 Mac。連線或接管不會觸發鎖定。自動解鎖僅在 Mac 已鎖定時輸入密碼。";
 "Return windows to the Mac on disconnect" = "中斷時將視窗移回 Mac";
-"The virtual display is removed after a confirmed lock (about 25 s by default). If locking fails, it stays attached and the Mac may be unlocked." = "確認鎖定後移除虛擬顯示器（預設約 25 秒）。鎖定失敗時保留虛擬顯示器，本機可能未鎖定。";
+"Disconnect the virtual display after locking" = "鎖定後中斷虛擬顯示器連線";
+"Locks after about 25 seconds by default. If locking fails, the virtual display stays connected." = "預設約 25 秒後鎖定。鎖定失敗時保留虛擬顯示器。";
+"After 2.5 seconds, anyone at the Mac may see and use the desktop." = "中斷連線 2.5 秒後，Mac 旁的人可能看到並操作桌面。";
+"Windows stay on the virtual display. You can disconnect it from the menu bar." = "視窗留在虛擬顯示器上，可從選單列手動中斷連線。";
+"Enters your password only if the Mac is locked, including on handoff." = "僅在 Mac 已鎖定時輸入密碼，換裝置接手時也適用。";
+"Gather windows on connection. They stay on the virtual display after locking." = "連線時將視窗移至虛擬顯示器，鎖定後留在原處。";

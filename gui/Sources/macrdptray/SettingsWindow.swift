@@ -371,9 +371,13 @@ private struct DisplayTab: View {
                 .disabled(!model.bool("VIRTUAL_DISPLAY"))
                 Toggle(isOn: model.moveWindowsBinding) {
                     Text(L("Move windows to the remote session while connected"))
-                    Text(model.windowMoveRequired
-                        ? L("Detaching physical screens automatically moves windows to the remote display.")
-                        : L("Gather windows on connect and return them to the Mac on disconnect. Even when off, macOS may move windows when the display disappears."))
+                    if model.windowMoveRequired {
+                        Text(L("Detaching physical screens automatically moves windows to the remote display."))
+                    } else if model.disconnectLockEnabled && !model.releaseAfterLock {
+                        Text(L("Gather windows on connection. They stay on the virtual display after locking."))
+                    } else {
+                        Text(L("Gather windows on connect and return them to the Mac on disconnect. Even when off, macOS may move windows when the display disappears."))
+                    }
                 }
                 .disabled(!model.bool("VIRTUAL_DISPLAY") || model.windowMoveRequired)
                 Toggle(isOn: model.boolBinding("MAIN_DISPLAY_WHILE_CONNECTED")) {
@@ -407,21 +411,31 @@ private struct DisplayTab: View {
                     Text(L("Needs one of the Detach/Blank modes above."))
                         .font(.caption).foregroundColor(.secondary)
                 } else {
-                    Toggle(L("Automatically lock the Mac on disconnect"),
-                           isOn: model.boolBinding("LOCK_ON_DISCONNECT", default: true))
-                    if !model.bool("LOCK_ON_DISCONNECT", default: true) {
-                        if model.windowMoveRequired {
-                            Toggle(L("Return windows to the Mac on disconnect"), isOn: model.boolBinding("RESTORE_WINDOWS_ON_DISCONNECT"))
+                    Toggle(isOn: Binding(get: { model.disconnectLockEnabled },
+                                         set: { model.setBool("LOCK_ON_DISCONNECT", $0) })) {
+                        Text(L("Automatically lock the Mac on disconnect"))
+                        if model.disconnectLockEnabled {
+                            Text(L("Locks after about 25 seconds by default. If locking fails, the virtual display stays connected."))
+                        } else {
+                            Text(L("After 2.5 seconds, anyone at the Mac may see and use the desktop."))
+                                .foregroundColor(.orange)
                         }
-                        Text(L("After 2.5 s the Mac becomes usable without locking. Returning windows may expose them locally. An explicit window return removes the display if it is empty. You can disconnect a retained display from the menu."))
-                            .font(.caption).foregroundColor(.orange)
-                    } else {
-                        Text(L("The virtual display is removed after a confirmed lock (about 25 s by default). If locking fails, it stays attached and the Mac may be unlocked."))
                     }
-                    Toggle(L("Automatically unlock the Mac on connection"),
-                           isOn: model.boolBinding("AUTO_UNLOCK"))
-                    Text(L("Only one client controls the Mac. Connecting or taking over does not trigger a lock. Automatic unlock only enters a password if the Mac is locked."))
-                        .font(.caption).foregroundColor(.secondary)
+                    Toggle(isOn: model.releaseAfterLockBinding) {
+                        Text(L("Disconnect the virtual display after locking"))
+                        if model.disconnectLockEnabled && !model.releaseAfterLock {
+                            Text(L("Windows stay on the virtual display. You can disconnect it from the menu bar."))
+                        }
+                    }
+                    .disabled(!model.disconnectLockEnabled)
+                    .padding(.leading, 16)
+                    if !model.disconnectLockEnabled && model.windowMoveRequired {
+                        Toggle(L("Return windows to the Mac on disconnect"), isOn: model.boolBinding("RESTORE_WINDOWS_ON_DISCONNECT"))
+                    }
+                    Toggle(isOn: model.boolBinding("AUTO_UNLOCK")) {
+                        Text(L("Automatically unlock the Mac on connection"))
+                        Text(L("Enters your password only if the Mac is locked, including on handoff."))
+                    }
                 }
             }
         }

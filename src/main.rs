@@ -455,6 +455,11 @@ struct Args {
     #[arg(long, conflicts_with = "lock_on_disconnect")]
     no_lock_on_disconnect: bool,
 
+    /// Keep the virtual desktop attached after a confirmed disconnect lock.
+    /// Detach and Blank only. Config: RELEASE_DISPLAY_AFTER_LOCK=0.
+    #[arg(long)]
+    keep_display_after_lock: bool,
+
     /// EXPERIMENTAL, opt-in. Type the account password into the lock screen
     /// when an RDP client connects while the local session is locked — any
     /// lock, any cause (a --lock-on-disconnect lock, one set manually, or
@@ -2333,7 +2338,7 @@ fn spawn_primary_overlay_watcher(
                     );
                     privacy
                         .finish(end, |outcome| {
-                            if outcome == privacy::Return::Locked {
+                            if outcome.should_release(tracker.keep_display_after_lock) {
                                 drop(displays.take());
                             } else {
                                 // Detach implies gathering on connect only. Returning
@@ -2746,6 +2751,9 @@ fn args_from_config(path: &Path) -> Result<Args> {
         ) || on("CAPTURE_PRIMARY", false))
     {
         argv.push("--no-lock-on-disconnect".into());
+    }
+    if get("RELEASE_DISPLAY_AFTER_LOCK", "1") == "0" {
+        argv.push("--keep-display-after-lock".into());
     }
     if on("AUTO_UNLOCK", false) {
         argv.push("--auto-unlock".into());
@@ -3301,6 +3309,7 @@ async fn async_main() -> Result<()> {
     let mut session_tracker = capture::SessionTracker::default();
     session_tracker.follow_windows = args.follow_windows();
     session_tracker.restore_windows = args.restore_windows_on_disconnect;
+    session_tracker.keep_display_after_lock = args.keep_display_after_lock;
     // Shared slots so the signal handler and the session-transition
     // watcher can drop the display RAII guards before process::exit and
     // actually restore the user's setup. Populated later if the
@@ -4495,6 +4504,23 @@ mod config_tests {
             fs::remove_file(&path).ok();
             assert_eq!(args.no_lock_on_disconnect, disabled);
             assert!(args.auto_unlock);
+        }
+    }
+
+    #[test]
+    fn release_after_lock_defaults_on_and_does_not_change_locking() {
+        for (setting, keep) in [
+            ("", false),
+            ("RELEASE_DISPLAY_AFTER_LOCK=1", false),
+            ("RELEASE_DISPLAY_AFTER_LOCK=0", true),
+            ("RELEASE_DISPLAY_AFTER_LOCK=invalid", false),
+        ] {
+            let body = format!("VIRTUAL_DISPLAY=1\nPRIMARY_MODE=detach\n{setting}\n");
+            let path = write_temp("release_after_lock", &body);
+            let args = args_from_config(&path).unwrap();
+            fs::remove_file(&path).ok();
+            assert_eq!(args.keep_display_after_lock, keep);
+            assert!(!args.no_lock_on_disconnect);
         }
     }
 

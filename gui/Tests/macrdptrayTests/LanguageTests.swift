@@ -41,6 +41,26 @@ final class LanguageTests: XCTestCase {
         XCTAssertTrue(settings.bool("AUTO_UNLOCK"))
     }
 
+    func testReleaseAfterLockDefaultsOnAndRemembersTheChoice() {
+        let settings = SettingsModel(controller: AppController(), sample: ["VIRTUAL_DISPLAY": "1"])
+        XCTAssertFalse(settings.releaseAfterLock)
+        for mode in ["detach", "shield", "capture"] {
+            settings.setPrimaryMode(mode)
+            XCTAssertTrue(settings.releaseAfterLockBinding.wrappedValue)
+            settings.setBool("LOCK_ON_DISCONNECT", false)
+            settings.releaseAfterLockBinding.wrappedValue = false
+            XCTAssertFalse(settings.releaseAfterLock)
+            settings.setBool("LOCK_ON_DISCONNECT", true)
+            XCTAssertTrue(settings.releaseAfterLock)
+            settings.releaseAfterLockBinding.wrappedValue = false
+            XCTAssertTrue(settings.disconnectLockEnabled)
+            settings.setPrimaryMode("none")
+            settings.setPrimaryMode(mode)
+            XCTAssertFalse(settings.releaseAfterLock)
+            settings.releaseAfterLockBinding.wrappedValue = true
+        }
+    }
+
     func testDiscoveryAndFallback() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

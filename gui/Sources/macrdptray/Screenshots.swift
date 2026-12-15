@@ -135,7 +135,8 @@ extension ScreenshotRenderer {
                     // Display uses only the sample draft, with no account checks or subprocesses.
                     let draft = SettingsModel(controller: controller, sample: sample)
                     draft.section = .display
-                    try save(SettingsView(model: draft, height: 1040),
+                    draft.setPrimaryMode("detach")
+                    try save(SettingsView(model: draft, height: 1180),
                              to: output.appendingPathComponent("settings-display-\(choice.rawValue).png"), dark: dark)
                 }
             }
