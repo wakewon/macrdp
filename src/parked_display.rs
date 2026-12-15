@@ -72,10 +72,11 @@ mod tests {
 
     #[test]
     fn only_an_explicit_verified_return_retires_an_unlocked_display() {
-        use crate::privacy::Return::{Keep, Unconfirmed};
+        use crate::privacy::Return::{Keep, Protected, Unconfirmed};
         assert!(!may_return(true, false, Keep));
         assert!(!may_return(false, true, Keep));
         assert!(!may_return(true, true, Unconfirmed));
+        assert!(!may_return(true, true, Protected));
         assert!(may_return(true, true, Keep));
         assert!(keep(false, || panic!("unsolicited gather")));
         assert!(keep(true, || false));

@@ -170,31 +170,45 @@ impl Privacy {
         Ok(())
     }
 
-    fn prepare_return(&self, normal: bool) -> Return {
-        #[cfg(target_os = "macos")]
-        if let Err(error) = self.cover_capture() {
-            tracing::error!(%error, "cannot cover captured panels; exiting with capture held");
-            std::process::exit(crate::DETACH_STUCK_EXIT_CODE);
-        }
-        drop(self.captured.lock().unwrap().take());
-        // Keep the helper and input filter through the capture settle time.
-        if let Some(t) = self.changed.lock().unwrap().take() {
-            std::thread::sleep(Duration::from_secs(3).saturating_sub(t.elapsed()));
-        }
-        decide_return(self.activity.is_some(), normal, lock)
+    #[cfg(not(target_os = "macos"))]
+    fn cover_capture(&self) -> Result<()> {
+        Ok(())
     }
 
-    pub async fn finish(self: &Arc<Self>, normal: bool, release: impl FnOnce(Return)) {
-        // Leave the Tokio worker free. An OS call can wedge even if polling
-        // itself is bounded. Never let a late worker touch a new session.
+    fn release_capture(&self, cover_failed: bool) {
+        // loginwindow cannot draw under exclusive capture. Ask before
+        // surrendering it on failure, then check again after release.
+        let captured = self.captured.lock().unwrap().take();
+        surrender_capture(captured, cover_failed, request_lock);
+        if let Some(t) = self.changed.lock().unwrap().take() {
+            // Do not dwell on an uncovered console.
+            if !cover_failed {
+                std::thread::sleep(Duration::from_secs(3).saturating_sub(t.elapsed()));
+            }
+        }
+    }
+
+    pub async fn finish(self: &Arc<Self>, end: End, release: impl FnOnce(Return)) {
         let privacy = self.clone();
-        let task = tokio::task::spawn_blocking(move || privacy.prepare_return(normal));
-        let Ok(Ok(outcome)) = tokio::time::timeout(Duration::from_secs(20), task).await else {
-            tracing::error!("display protection worker stalled or failed; exiting to release console input and display guards");
-            std::process::exit(crate::DETACH_STUCK_EXIT_CODE);
-        };
+        let cover = stage("restore cover", 20, move || privacy.cover_capture()).await;
+        let cover_failed = !matches!(cover, Ok(Ok(())));
+        if cover_failed {
+            tracing::error!(?cover, "cover lost; requesting a lock before releasing capture");
+        }
+        let privacy = self.clone();
+        let released = stage("release capture", 8, move || {
+            privacy.release_capture(cover_failed)
+        })
+        .await;
+        let configured = self.activity.is_some();
+        let emergency = end.emergency(cover_failed || released.is_err());
+        let outcome = stage("confirm lock", 10, move || {
+            decide_return(configured, emergency, lock)
+        })
+        .await
+        .unwrap_or(Return::Unconfirmed);
         if outcome == Return::Unconfirmed {
-            tracing::error!("LOCK NOT CONFIRMED after two attempts; restoring local input and panels WITHOUT a lock, retaining remote windows on the virtual display. Check Require password immediately.");
+            tracing::error!("LOCK NOT CONFIRMED; restoring local input and panels WITHOUT a lock, retaining remote windows on the virtual display. Check Require password immediately.");
         }
         let physical = (
             self.detached.lock().unwrap().take(),
@@ -218,17 +232,64 @@ impl Privacy {
     }
 }
 
+// A timed-out spawn_blocking worker still owns live OS state. Keep the
+// display gate until it finishes, even on a slow WindowServer. Dropping
+// its handle would let it release a later session's guards.
+async fn stage<T: Send + 'static>(
+    name: &'static str,
+    seconds: u64,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, tokio::task::JoinError> {
+    let mut task = tokio::task::spawn_blocking(work);
+    let result = match tokio::time::timeout(Duration::from_secs(seconds), &mut task).await {
+        Ok(result) => result,
+        Err(_) => {
+            tracing::error!(name, seconds, "slow console recovery; retaining display guards");
+            task.await
+        }
+    };
+    if let Err(error) = &result {
+        tracing::error!(name, %error, "console recovery worker failed");
+    }
+    result
+}
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum End {
+    Disconnect,
+    SetupFailed,
+    ProtectionLost,
+    Shutdown,
+}
+
+impl End {
+    fn emergency(self, recovery_failed: bool) -> bool {
+        recovery_failed || self == Self::ProtectionLost
+    }
+
+    pub fn session(ready: bool, aborted: bool) -> Self {
+        if aborted {
+            Self::ProtectionLost
+        } else if ready {
+            Self::Disconnect
+        } else {
+            Self::SetupFailed
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Return {
     Locked,
     Keep,
+    Protected,
     Unconfirmed,
 }
 
-// Only the disconnect path can request a lock. A failed setup or lost
-// barrier still gets a bounded emergency attempt even with locking off.
-fn decide_return(configured: bool, normal: bool, mut attempt: impl FnMut() -> bool) -> Return {
-    if normal && !configured {
+// Only an actual loss of protection overrides a disabled disconnect lock.
+// Emergency locking alone never opts the user into returning windows.
+fn decide_return(configured: bool, emergency: bool, mut attempt: impl FnMut() -> bool) -> Return {
+    if !configured && !emergency {
         return Return::Keep;
     }
     for _ in 0..2 {
@@ -236,7 +297,7 @@ fn decide_return(configured: bool, normal: bool, mut attempt: impl FnMut() -> bo
             return if configured {
                 Return::Locked
             } else {
-                Return::Keep
+                Return::Protected
             };
         }
     }
@@ -244,12 +305,15 @@ fn decide_return(configured: bool, normal: bool, mut attempt: impl FnMut() -> bo
 }
 
 #[cfg(not(target_os = "macos"))]
+fn request_lock() {}
+
+#[cfg(not(target_os = "macos"))]
 fn lock() -> bool {
     true
 }
 
 #[cfg(target_os = "macos")]
-fn lock() -> bool {
+fn request_lock() {
     let state = vd::screen_is_locked();
     if state == Some(false) {
         use std::sync::atomic::Ordering;
@@ -257,13 +321,36 @@ fn lock() -> bool {
         crate::AUTO_UNLOCK_GAVE_UP.store(false, Ordering::SeqCst);
     }
     if state != Some(true) && !vd::request_lock() {
-        let _ = std::process::Command::new("/usr/bin/open")
+        // Bound the fallback launcher independently of lock confirmation.
+        if let Ok(mut child) = std::process::Command::new("/usr/bin/open")
             .arg("/System/Library/CoreServices/ScreenSaverEngine.app")
-            .status();
+            .spawn()
+        {
+            for _ in 0..20 {
+                if matches!(child.try_wait(), Ok(Some(_))) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
+}
+
+#[cfg(target_os = "macos")]
+fn lock() -> bool {
+    request_lock();
     confirm_lock(vd::screen_is_locked, || {
         std::thread::sleep(Duration::from_millis(100))
     })
+}
+
+fn surrender_capture<T>(capture: T, cover_failed: bool, request: impl FnOnce()) {
+    if cover_failed {
+        request();
+    }
+    drop(capture);
 }
 
 fn restore_console<T>(physical: T, outcome: Return, release: impl FnOnce(Return)) {
@@ -296,19 +383,70 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lock_policy_and_unconfirmed_lock_are_bounded() {
-        assert_eq!(decide_return(false, true, || panic!()), Return::Keep);
-        assert_eq!(decide_return(false, false, || true), Return::Keep);
-        assert_eq!(decide_return(true, true, || true), Return::Locked);
+    fn only_lost_protection_overrides_an_opt_out() {
+        assert_eq!(End::session(false, false), End::SetupFailed);
+        assert_eq!(End::session(true, false), End::Disconnect);
+        assert_eq!(End::session(true, true), End::ProtectionLost);
+        for end in [End::Disconnect, End::SetupFailed, End::Shutdown] {
+            let result = decide_return(false, end.emergency(false), || panic!("locked"));
+            assert_eq!(result, Return::Keep);
+        }
+        assert!(End::ProtectionLost.emergency(false));
+        assert!(End::Disconnect.emergency(true));
+        assert_eq!(decide_return(false, true, || true), Return::Protected);
+        assert_eq!(decide_return(true, false, || true), Return::Locked);
         for configured in [false, true] {
             let mut attempts = 0;
-            let outcome = decide_return(configured, configured, || {
+            let outcome = decide_return(configured, true, || {
                 attempts += 1;
                 false
             });
             assert_eq!(outcome, Return::Unconfirmed);
             assert_eq!(attempts, 2);
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_late_native_worker_cannot_outlive_the_display_gate() {
+        let (send, wait) = std::sync::mpsc::channel();
+        let (started, ready) = tokio::sync::oneshot::channel();
+        let worker = tokio::spawn(stage("test", 20, move || {
+            started.send(()).unwrap();
+            wait.recv_timeout(Duration::from_secs(5)).unwrap()
+        }));
+        ready.await.unwrap();
+        tokio::time::advance(Duration::from_secs(30)).await;
+        tokio::task::yield_now().await;
+        let pending = !worker.is_finished();
+        send.send(42).unwrap();
+        assert!(pending);
+        assert_eq!(worker.await.unwrap().unwrap(), 42);
+    }
+
+    #[test]
+    fn lost_cover_requests_before_release_and_confirms_afterwards() {
+        use std::cell::Cell;
+        struct Capture<'a>(&'a Cell<bool>);
+        impl Drop for Capture<'_> {
+            fn drop(&mut self) {
+                self.0.set(false);
+            }
+        }
+
+        let held = Cell::new(true);
+        let requested = Cell::new(false);
+        surrender_capture(Capture(&held), true, || {
+            assert!(held.get());
+            requested.set(true);
+        });
+        let emergency = End::Disconnect.emergency(true);
+        let outcome = decide_return(false, emergency, || {
+            assert!(requested.get());
+            assert!(!held.get());
+            false
+        });
+        assert_eq!(outcome, Return::Unconfirmed);
+        surrender_capture((), false, || panic!("unexpected early lock"));
     }
 
     #[test]
@@ -331,7 +469,7 @@ mod tests {
         let events = RefCell::new(Vec::new());
         restore_console(
             Some(Guard(&events)),
-            decide_return(true, true, || {
+            decide_return(true, false, || {
                 events.borrow_mut().push("locked");
                 true
             }),

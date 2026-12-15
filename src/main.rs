@@ -2327,16 +2327,19 @@ fn spawn_primary_overlay_watcher(
                 let mut restore = tracker.follow_windows;
                 let mut retained = None;
                 if let Some(privacy) = &tracker.privacy {
-                    let normal = tracker.resumable.load(Ordering::SeqCst) && !tracker.is_aborted();
+                    let end = privacy::End::session(
+                        tracker.resumable.load(Ordering::SeqCst),
+                        tracker.is_aborted(),
+                    );
                     privacy
-                        .finish(normal, |outcome| {
+                        .finish(end, |outcome| {
                             if outcome == privacy::Return::Locked {
                                 drop(displays.take());
                             } else {
                                 // Detach implies gathering on connect only. Returning
                                 // windows to an unlocked console requires explicit opt-in.
                                 restore = parked_display::may_return(
-                                    normal,
+                                    end == privacy::End::Disconnect,
                                     tracker.restore_windows,
                                     outcome,
                                 );
@@ -2379,7 +2382,12 @@ fn spawn_primary_overlay_watcher(
                 failures = 0;
                 let label = "detach";
                 if virtual_display::take_detach_reenable_failed() {
-                    if detach_restart_on_stuck(
+                    if tracker.parked.lock().unwrap().is_some() {
+                        warn!(
+                            label,
+                            "panel recovery failed; skipping restart to preserve parked windows"
+                        );
+                    } else if detach_restart_on_stuck(
                         std::io::stdout().is_terminal(),
                         std::env::var("MACRDP_DETACH_RESTART_ON_STUCK")
                             .ok()
@@ -3351,7 +3359,9 @@ async fn async_main() -> Result<()> {
             let mut slot = cleanup_tracker.displays.lock().await;
             cleanup_tracker.target.clear();
             if slot.is_some() {
-                privacy.finish(false, |_| drop(slot.take())).await;
+                privacy
+                    .finish(privacy::End::Shutdown, |_| drop(slot.take()))
+                    .await;
             }
         }
         on_signal();
