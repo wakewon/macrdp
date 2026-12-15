@@ -1,0 +1,51 @@
+name: Bitmap ROI measurement
+on:
+  push:
+    branches: [codex/bitmap-roi-391]
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@46268bd060767258de96ed93c1251119784f2ab6
+        with:
+          toolchain: '1.95.0'
+          components: rustfmt
+      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
+        with:
+          workspaces: |
+            .
+            probe
+      - name: Build comparison binary
+        env:
+          RUSTFLAGS: ''
+        run: |
+          bash probe/prepare.sh
+          cargo build --release --manifest-path probe/Cargo.toml
+          cargo fmt --all
+          git diff -- src > format.patch
+          shasum -a 256 probe/target/release/bitmap-probe > hash.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: probe-${{ matrix.os }}
+          path: |
+            probe/target/release/bitmap-probe
+            hash.txt
+            format.patch
+      - name: Replay 4K damage and encode
+        run: probe/target/release/bitmap-probe 5
+      - name: Test server
+        if: always()
+        env:
+          RUSTFLAGS: ''
+        run: cargo test --locked

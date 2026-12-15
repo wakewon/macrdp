@@ -1,0 +1,12 @@
+[package]
+name="bitmap-probe"
+version="0.1.0"
+edition="2021"
+[[bin]]
+name="bitmap-probe"
+path="measure.rs"
+[dependencies]
+ironrdp-graphics={git="https://github.com/clintcan/IronRDP.git",rev="1977020023ba4ce8cbfb9322d1b56bc78cee983d"}
+ironrdp-nscodec={git="https://github.com/clintcan/IronRDP.git",rev="1977020023ba4ce8cbfb9322d1b56bc78cee983d"}
+image={version="0.25",default-features=false,features=["png"]}
+libc="0.2"
