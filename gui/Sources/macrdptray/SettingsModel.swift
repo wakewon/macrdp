@@ -133,6 +133,9 @@ final class SettingsModel: ObservableObject {
             if draft["LOCK_ON_DISCONNECT"] == "1" { draft["LOCK_ON_DISCONNECT"] = "0" }
             if draft["AUTO_UNLOCK"] == "1" { draft["AUTO_UNLOCK"] = "0" }
         }
+        if !disconnectLockEnabled && draft["RELEASE_DISPLAY_AFTER_LOCK"] == "1" {
+            draft["RELEASE_DISPLAY_AFTER_LOCK"] = "0"
+        }
         // Multi-monitor only where the server accepts it: it refuses to start
         // with --multi-monitor and no virtual display, a headless mode, or
         // --no-client-resolution (in EXTRA_FLAGS).
@@ -209,13 +212,12 @@ final class SettingsModel: ObservableObject {
         normalize()
     }
 
-    // Retain the user's preference across changes to the parent settings.
     var disconnectLockEnabled: Bool {
         primaryMode != "none" && draft["LOCK_ON_DISCONNECT"] != "0"
     }
 
     var releaseAfterLock: Bool {
-        disconnectLockEnabled && draft["RELEASE_DISPLAY_AFTER_LOCK"] != "0"
+        disconnectLockEnabled && draft["RELEASE_DISPLAY_AFTER_LOCK"] == "1"
     }
 
     var releaseAfterLockBinding: Binding<Bool> {

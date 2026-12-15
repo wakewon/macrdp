@@ -360,7 +360,7 @@ private struct DisplayTab: View {
                 // Keep captions inside each toggle so the grouped form wraps them.
                 Toggle(isOn: model.boolBinding("VIRTUAL_DISPLAY")) {
                     Text(L("Headless virtual display"))
-                    Text(L("The display follows the client's size. Resolution is the fallback when resizing is disabled or the client supplies no size. Plain sessions remove the display on disconnect."))
+                    Text(L("The display follows the client’s size and stays connected by default. Disconnect it from the menu bar when idle."))
                 }
                 Picker(L("Resolution"), selection: Binding(
                     get: { model.resolution }, set: { model.setResolution($0) })) {
@@ -428,7 +428,6 @@ private struct DisplayTab: View {
                         }
                     }
                     .disabled(!model.disconnectLockEnabled)
-                    .padding(.leading, 16)
                     if !model.disconnectLockEnabled && model.windowMoveRequired {
                         Toggle(L("Return windows to the Mac on disconnect"), isOn: model.boolBinding("RESTORE_WINDOWS_ON_DISCONNECT"))
                     }

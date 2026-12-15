@@ -303,7 +303,7 @@
 "Couldn’t enable macrdp Camera" = "macrdp Camera を有効にできませんでした";
 "CPU" = "CPU";
 "Automatic restart is unavailable. Restart the server manually after granting both permissions." = "自動再起動を利用できません。両方の権限を許可してから、サーバを手動で再起動してください。";
-"The display follows the client's size. Resolution is the fallback when resizing is disabled or the client supplies no size. Plain sessions remove the display on disconnect." = "クライアントのサイズに合わせます。変更しない場合やサイズが不明な場合は設定した解像度を使います。通常モードでは切断時に仮想ディスプレイを削除します。";
+"The display follows the client’s size and stays connected by default. Disconnect it from the menu bar when idle." = "仮想ディスプレイはクライアントのサイズに合わせ、接続を維持します。未使用時はメニューバーから切断できます。";
 "Disconnect Virtual Display" = "仮想ディスプレイを切断";
 "Remaining windows may appear on the Mac." = "残っているウインドウが Mac に表示される場合があります。";
 "Could not confirm virtual display disconnection" = "仮想ディスプレイの切断を確認できませんでした";

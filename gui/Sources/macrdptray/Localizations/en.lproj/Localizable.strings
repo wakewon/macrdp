@@ -303,7 +303,7 @@
 "Couldn’t enable macrdp Camera" = "Couldn’t enable macrdp Camera";
 "CPU" = "CPU";
 "Automatic restart is unavailable. Restart the server manually after granting both permissions." = "Automatic restart is unavailable. Restart the server manually after granting both permissions.";
-"The display follows the client's size. Resolution is the fallback when resizing is disabled or the client supplies no size. Plain sessions remove the display on disconnect." = "The display follows the client's size. Resolution is the fallback when resizing is disabled or the client supplies no size. Plain sessions remove the display on disconnect.";
+"The display follows the client’s size and stays connected by default. Disconnect it from the menu bar when idle." = "The display follows the client’s size and stays connected by default. Disconnect it from the menu bar when idle.";
 "Disconnect Virtual Display" = "Disconnect Virtual Display";
 "Remaining windows may appear on the Mac." = "Remaining windows may appear on the Mac.";
 "Could not confirm virtual display disconnection" = "Could not confirm virtual display disconnection";

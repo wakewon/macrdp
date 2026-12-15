@@ -303,7 +303,7 @@
 "Couldn’t enable macrdp Camera" = "無法啟用 macrdp Camera";
 "CPU" = "CPU";
 "Automatic restart is unavailable. Restart the server manually after granting both permissions." = "無法自動重新啟動。授予兩項權限後，請手動重新啟動伺服器。";
-"The display follows the client's size. Resolution is the fallback when resizing is disabled or the client supplies no size. Plain sessions remove the display on disconnect." = "虛擬顯示器跟隨用戶端尺寸。關閉調整或用戶端未提供尺寸時使用設定的解析度。一般模式中斷後移除虛擬顯示器。";
+"The display follows the client’s size and stays connected by default. Disconnect it from the menu bar when idle." = "虛擬顯示器會配合用戶端尺寸，預設保持連線。閒置時可從選單列中斷連線。";
 "Disconnect Virtual Display" = "中斷虛擬顯示器連線";
 "Remaining windows may appear on the Mac." = "虛擬顯示器上的視窗可能會在本機顯示。";
 "Could not confirm virtual display disconnection" = "無法確認虛擬顯示器是否已中斷連線";

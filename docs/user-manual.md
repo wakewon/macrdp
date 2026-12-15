@@ -192,8 +192,7 @@ bitrate, frame rate and network delay.
 
 ![The Display section](images/manual/settings-display.png)
 
-- **Headless virtual display** adds a screen to the Mac desktop after you sign in and removes it
-  when you disconnect. By default it follows the size your client requests, including live resizes.
+- **Headless virtual display** adds a screen when the service starts and keeps it across connections. By default it follows the size your client requests, including live resizes.
   **Resolution** is the fallback size. To keep that size even when you rotate your tablet or resize
   a window, add `--no-client-resolution` to `EXTRA_FLAGS` in `config.env`.
 - **Move windows to the remote session while connected** gathers open windows onto the remote
@@ -219,9 +218,9 @@ bitrate, frame rate and network delay.
   off, the Mac is usable after 2.5 seconds. Windows stay on the virtual display by default.
   If you choose to return windows, Detach and both Blank modes remove the display only when the window check finds it empty. Choose **Disconnect Virtual Display** in the menu to remove a retained display
   without restarting the service. Any remaining windows may appear on the Mac. Turn locking on to keep the displays hidden until macrdp confirms the lock
-  (about 25 seconds by default). **Disconnect the virtual display after locking** is on by default.
-  Turn it off to keep the virtual desktop and its windows for the next connection.
-  Disabling automatic locking preserves this choice. Choose *Immediately* for Require password in Lock Screen
+  (about 25 seconds by default). **Disconnect the virtual display after locking** is off by default.
+  Turn it on to create the virtual desktop on connection and remove it after a confirmed lock.
+  Disabling automatic locking clears this choice. Choose *Immediately* for Require password in Lock Screen
   settings for the screen saver fallback. After two failed lock attempts, macrdp restores local screens and input but keeps
   the virtual display. The Mac may remain unlocked.
   Only one client controls the Mac. A new authenticated client takes over the session.
