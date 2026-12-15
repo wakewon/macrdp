@@ -12,10 +12,9 @@ use crate::refine::{diff_frames, TileGrid, TileRect};
 /// fragmentation on stippled backgrounds and scattered animations.
 const MAX_RECTS: usize = 64;
 
-/// A single, small native damage rect (e.g. a blinking caret) is cheaper to
-/// forward directly than to scan two Retina frames. Reject fractional,
+/// Reject fractional,
 /// malformed or out-of-bounds hints instead of rounding away changed pixels.
-pub(super) fn small_native_rect(
+pub(super) fn native_rect(
     x: f64,
     y: f64,
     w: f64,
@@ -29,8 +28,7 @@ pub(super) fn small_native_rect(
         && w > 0.0
         && h > 0.0
         && x + w <= f64::from(width)
-        && y + h <= f64::from(height)
-        && w * h <= 4096.0)
+        && y + h <= f64::from(height))
         .then_some(TileRect {
             x: x as u16,
             y: y as u16,
@@ -45,7 +43,7 @@ pub(super) fn damage(
     stride: usize,
     width: u16,
     height: u16,
-    small: Option<TileRect>,
+    native: Option<&[TileRect]>,
 ) -> Vec<TileRect> {
     let full = TileRect {
         x: 0,
@@ -57,14 +55,50 @@ pub(super) fn damage(
         // First paint, reopened stream, or a change in size/stride.
         return vec![full];
     };
-    if let Some(rect) = small {
-        return vec![rect];
+    let Some(rects) = native.filter(|rs| !rs.is_empty() && rs.len() <= MAX_RECTS) else {
+        return compare(prev, cur, stride, full);
+    };
+    // Multiple samples can describe the same pixels. Bound duplicate work.
+    let area = |r: &TileRect| u64::from(r.w) * u64::from(r.h);
+    if rects.iter().map(area).sum::<u64>() > area(&full) {
+        return compare(prev, cur, stride, full);
     }
-    let grid = diff_frames(Some(prev), cur, stride, width.into(), height.into(), None);
+    let mut out = Vec::new();
+    for &r in rects {
+        if area(&r) <= 4096 {
+            out.push(r);
+            continue;
+        }
+        let parts = compare(prev, cur, stride, r);
+        // Dense redraws rarely benefit from extra encoder jobs.
+        if parts.iter().map(area).sum::<u64>() * 4 >= area(&r) * 3 {
+            out.push(r);
+        } else {
+            out.extend(parts);
+        }
+        if out.len() > MAX_RECTS {
+            return compare(prev, cur, stride, full);
+        }
+    }
+    out
+}
+
+// Preserve the pixel buffer's stride. Only the origin and extent change.
+fn compare(prev: &[u8], cur: &[u8], stride: usize, r: TileRect) -> Vec<TileRect> {
+    let offset = usize::from(r.y) * stride + usize::from(r.x) * 4;
+    let (Some(a), Some(b)) = (prev.get(offset..), cur.get(offset..)) else {
+        return vec![r];
+    };
+    let grid = diff_frames(Some(a), b, stride, r.w.into(), r.h.into(), None);
     if grid.is_full() {
-        return vec![full];
+        return vec![r];
     }
-    merged_rects(&grid)
+    let mut parts = merged_rects(&grid);
+    for part in &mut parts {
+        part.x += r.x;
+        part.y += r.y;
+    }
+    parts
 }
 
 /// Join equal horizontal runs in adjacent rows, keeping disjoint columns
@@ -122,16 +156,16 @@ mod tests {
 
     #[test]
     fn native_fast_path_preserves_tiny_rects_but_rejects_bad_hints() {
-        let hint = |x, y, w, h| small_native_rect(x, y, w, h, 1920, 1080);
+        let hint = |x, y, w, h| native_rect(x, y, w, h, 1920, 1080);
         let caret = hint(1919.0, 1060.0, 1.0, 20.0);
         assert_eq!(caret.unwrap().w, 1);
         assert_eq!(
-            damage(Some(&[]), &[], 0, 1920, 1080, caret),
+            damage(Some(&[]), &[], 0, 1920, 1080, caret.as_slice().into()),
             vec![caret.unwrap()]
         );
-        assert_eq!(area(&damage(None, &[], 0, 1920, 1080, caret)), 1920 * 1080);
+        assert_eq!(area(&damage(None, &[], 0, 1920, 1080, caret.as_slice().into())), 1920 * 1080);
         for invalid in [
-            hint(0.0, 0.0, 65.0, 64.0),
+            hint(0.0, 0.0, 1921.0, 64.0),
             hint(1919.0, 0.0, 2.0, 1.0),
             hint(2.5, 0.0, 2.0, 1.0),
             hint(-1.0, 0.0, 1.0, 1.0),
@@ -140,6 +174,30 @@ mod tests {
         ] {
             assert!(invalid.is_none());
         }
+    }
+
+    #[test]
+    fn native_multiple_rects_preserve_offsets_padding_and_skips() {
+        let (w, h) = (701, 509);
+        let stride = 701 * 4 + 16;
+        let mut prev = vec![0u8; stride * 509];
+        let mut cur = prev.clone();
+        let a = TileRect { x: 1, y: 3, w: 2, h: 20 };
+        let b = TileRect { x: 76, y: 51, w: 625, h: 458 };
+        cur[3 * stride + 4] = 1;
+        cur[508 * stride + 700 * 4] = 2;
+        let out = damage(Some(&prev), &cur, stride, w, h, Some(&[a,b]));
+        assert_eq!(out[0], a);
+        assert!(area(&out) < 4096);
+        for r in out {
+            for y in r.y..r.y+r.h {
+                let pos = usize::from(y)*stride + usize::from(r.x)*4;
+                let range = pos..pos+usize::from(r.w)*4;
+                prev[range.clone()].copy_from_slice(&cur[range]);
+            }
+        }
+        assert_eq!(cur, prev);
+        assert!(damage(Some(&prev), &cur, stride, w, h, Some(&[b])).is_empty());
     }
 
     #[test]
