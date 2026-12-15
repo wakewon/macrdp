@@ -12,8 +12,7 @@ use crate::refine::{diff_frames, TileGrid, TileRect};
 /// fragmentation on stippled backgrounds and scattered animations.
 const MAX_RECTS: usize = 64;
 
-/// Reject fractional,
-/// malformed or out-of-bounds hints instead of rounding away changed pixels.
+/// Reject fractional or invalid bounds instead of rounding away changed pixels.
 pub(super) fn native_rect(
     x: f64,
     y: f64,
@@ -29,12 +28,12 @@ pub(super) fn native_rect(
         && h > 0.0
         && x + w <= f64::from(width)
         && y + h <= f64::from(height))
-        .then_some(TileRect {
-            x: x as u16,
-            y: y as u16,
-            w: w as u16,
-            h: h as u16,
-        })
+    .then_some(TileRect {
+        x: x as u16,
+        y: y as u16,
+        w: w as u16,
+        h: h as u16,
+    })
 }
 
 pub(super) fn damage(
@@ -66,15 +65,26 @@ pub(super) fn damage(
     let mut out = Vec::new();
     for &r in rects {
         if area(&r) <= 4096 {
-            out.push(r);
-            continue;
-        }
-        let parts = compare(prev, cur, stride, r);
-        // Dense redraws rarely benefit from extra encoder jobs.
-        if parts.iter().map(area).sum::<u64>() * 4 >= area(&r) * 3 {
-            out.push(r);
+            // A tiny native hint needs no tile grid or expansion. SCK can
+            // report the same pixels twice even when nothing has changed.
+            let len = usize::from(r.w) * 4;
+            if (r.y..r.y + r.h).any(|y| {
+                let x = usize::from(y) * stride + usize::from(r.x) * 4;
+                match (prev.get(x..x + len), cur.get(x..x + len)) {
+                    (Some(a), Some(b)) => a != b,
+                    _ => true,
+                }
+            }) {
+                out.push(r);
+            }
         } else {
-            out.extend(parts);
+            let parts = compare(prev, cur, stride, r);
+            // Dense redraws rarely benefit from extra encoder jobs.
+            if parts.iter().map(area).sum::<u64>() * 4 >= area(&r) * 3 {
+                out.push(r);
+            } else {
+                out.extend(parts);
+            }
         }
         if out.len() > MAX_RECTS {
             return compare(prev, cur, stride, full);
@@ -163,7 +173,10 @@ mod tests {
             damage(Some(&[]), &[], 0, 1920, 1080, caret.as_slice().into()),
             vec![caret.unwrap()]
         );
-        assert_eq!(area(&damage(None, &[], 0, 1920, 1080, caret.as_slice().into())), 1920 * 1080);
+        assert_eq!(
+            area(&damage(None, &[], 0, 1920, 1080, caret.as_slice().into())),
+            1920 * 1080
+        );
         for invalid in [
             hint(0.0, 0.0, 1921.0, 64.0),
             hint(1919.0, 0.0, 2.0, 1.0),
@@ -182,22 +195,32 @@ mod tests {
         let stride = 701 * 4 + 16;
         let mut prev = vec![0u8; stride * 509];
         let mut cur = prev.clone();
-        let a = TileRect { x: 1, y: 3, w: 2, h: 20 };
-        let b = TileRect { x: 76, y: 51, w: 625, h: 458 };
+        let a = TileRect {
+            x: 1,
+            y: 3,
+            w: 2,
+            h: 20,
+        };
+        let b = TileRect {
+            x: 76,
+            y: 51,
+            w: 625,
+            h: 458,
+        };
         cur[3 * stride + 4] = 1;
         cur[508 * stride + 700 * 4] = 2;
-        let out = damage(Some(&prev), &cur, stride, w, h, Some(&[a,b]));
+        let out = damage(Some(&prev), &cur, stride, w, h, Some(&[a, b]));
         assert_eq!(out[0], a);
         assert!(area(&out) < 4096);
         for r in out {
-            for y in r.y..r.y+r.h {
-                let pos = usize::from(y)*stride + usize::from(r.x)*4;
-                let range = pos..pos+usize::from(r.w)*4;
+            for y in r.y..r.y + r.h {
+                let pos = usize::from(y) * stride + usize::from(r.x) * 4;
+                let range = pos..pos + usize::from(r.w) * 4;
                 prev[range.clone()].copy_from_slice(&cur[range]);
             }
         }
         assert_eq!(cur, prev);
-        assert!(damage(Some(&prev), &cur, stride, w, h, Some(&[b])).is_empty());
+        assert!(damage(Some(&prev), &cur, stride, w, h, Some(&[a, b])).is_empty());
     }
 
     #[test]

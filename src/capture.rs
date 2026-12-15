@@ -3881,9 +3881,14 @@ pub(crate) mod macos {
                 let lost = std::mem::take(&mut self.lost_damage);
                 let native = if !self.scaled && !self.nv12 && self.legacy.previous.is_some() {
                     lost.merge(sample.dirty_rects()).and_then(|rects| {
-                        rects.into_iter().map(|r| {
-                            bitmap::native_rect(r.x, r.y, r.width, r.height, pb_width, pb_height)
-                        }).collect::<Option<Vec<_>>>()
+                        rects
+                            .into_iter()
+                            .map(|r| {
+                                bitmap::native_rect(
+                                    r.x, r.y, r.width, r.height, pb_width, pb_height,
+                                )
+                            })
+                            .collect::<Option<Vec<_>>>()
                     })
                 } else {
                     None
