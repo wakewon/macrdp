@@ -304,10 +304,11 @@
 "CPU" = "CPU";
 "Automatic restart is unavailable. Restart the server manually after granting both permissions." = "无法自动重启。授予两项权限后，请手动重启服务。";
 "The display follows the client's size. Resolution is the fallback when resizing is disabled or the client supplies no size. Plain sessions remove the display on disconnect." = "虚拟屏跟随客户端尺寸。关闭调整或客户端未提供尺寸时使用设置的分辨率。普通模式断开后移除虚拟屏。";
-"Disconnect Virtual Display" = "断开虚拟屏幕";
+"Disconnect Virtual Display" = "断开虚拟屏";
 "Remaining windows may appear on the Mac." = "保留在虚拟屏幕上的窗口可能会显示在本机。";
-"Could not disconnect the virtual display" = "无法断开虚拟屏幕";
-"It may already have been removed or reused. Reopen the menu to check." = "虚拟屏幕可能已移除或正在使用。请重新打开菜单查看。";
+"Could not confirm virtual display disconnection" = "未能确认虚拟屏是否已断开";
+"Virtual display disconnected" = "虚拟屏已断开";
+"It may already have been removed or reused. Reopen the menu to check." = "虚拟屏可能已移除或正在使用。请重新打开菜单查看。";
 "Return windows to the Mac on disconnect" = "断开时将窗口移回 Mac";
 "Disconnect the virtual display after locking" = "锁定后断开虚拟屏";
 "Locks after about 25 seconds by default. If locking fails, the virtual display stays connected." = "默认约 25 秒后锁定。锁定失败时保留虚拟屏。";

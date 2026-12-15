@@ -306,7 +306,8 @@
 "The display follows the client's size. Resolution is the fallback when resizing is disabled or the client supplies no size. Plain sessions remove the display on disconnect." = "クライアントのサイズに合わせます。変更しない場合やサイズが不明な場合は設定した解像度を使います。通常モードでは切断時に仮想ディスプレイを削除します。";
 "Disconnect Virtual Display" = "仮想ディスプレイを切断";
 "Remaining windows may appear on the Mac." = "残っているウインドウが Mac に表示される場合があります。";
-"Could not disconnect the virtual display" = "仮想ディスプレイを切断できませんでした";
+"Could not confirm virtual display disconnection" = "仮想ディスプレイの切断を確認できませんでした";
+"Virtual display disconnected" = "仮想ディスプレイを切断しました";
 "It may already have been removed or reused. Reopen the menu to check." = "仮想ディスプレイはすでに削除されたか、使用中です。メニューを開き直して確認してください。";
 "Return windows to the Mac on disconnect" = "切断時にウインドウを Mac に戻す";
 "Disconnect the virtual display after locking" = "ロック後に仮想ディスプレイを切断";

@@ -306,7 +306,8 @@
 "The display follows the client's size. Resolution is the fallback when resizing is disabled or the client supplies no size. Plain sessions remove the display on disconnect." = "虛擬顯示器跟隨用戶端尺寸。關閉調整或用戶端未提供尺寸時使用設定的解析度。一般模式中斷後移除虛擬顯示器。";
 "Disconnect Virtual Display" = "中斷虛擬顯示器連線";
 "Remaining windows may appear on the Mac." = "虛擬顯示器上的視窗可能會在本機顯示。";
-"Could not disconnect the virtual display" = "無法中斷虛擬顯示器連線";
+"Could not confirm virtual display disconnection" = "無法確認虛擬顯示器是否已中斷連線";
+"Virtual display disconnected" = "虛擬顯示器已中斷連線";
 "It may already have been removed or reused. Reopen the menu to check." = "虛擬顯示器可能已移除或正在使用。請重新開啟選單查看。";
 "Return windows to the Mac on disconnect" = "中斷時將視窗移回 Mac";
 "Disconnect the virtual display after locking" = "鎖定後中斷虛擬顯示器連線";

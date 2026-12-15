@@ -306,7 +306,8 @@
 "The display follows the client's size. Resolution is the fallback when resizing is disabled or the client supplies no size. Plain sessions remove the display on disconnect." = "The display follows the client's size. Resolution is the fallback when resizing is disabled or the client supplies no size. Plain sessions remove the display on disconnect.";
 "Disconnect Virtual Display" = "Disconnect Virtual Display";
 "Remaining windows may appear on the Mac." = "Remaining windows may appear on the Mac.";
-"Could not disconnect the virtual display" = "Could not disconnect the virtual display";
+"Could not confirm virtual display disconnection" = "Could not confirm virtual display disconnection";
+"Virtual display disconnected" = "Virtual display disconnected";
 "It may already have been removed or reused. Reopen the menu to check." = "It may already have been removed or reused. Reopen the menu to check.";
 "Return windows to the Mac on disconnect" = "Return windows to the Mac on disconnect";
 "Disconnect the virtual display after locking" = "Disconnect the virtual display after locking";

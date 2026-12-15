@@ -233,13 +233,23 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func disconnectDisplay(_ sender: NSMenuItem) {
         guard let path = sender.representedObject as? String else { return }
-        if !requestDisplayRelease(path) {
-            alert(style: .warning, L("Could not disconnect the virtual display"),
-                  L("It may already have been removed or reused. Reopen the menu to check."))
+        DispatchQueue.global(qos: .userInitiated).async {
+            let confirmed = AppController.requestDisplayRelease(path)
+            DispatchQueue.main.async {
+                guard confirmed else {
+                    self.alert(style: .warning, L("Could not confirm virtual display disconnection"),
+                               L("It may already have been removed or reused. Reopen the menu to check."))
+                    return
+                }
+                self.statusItem.button?.title = " " + L("Virtual display disconnected")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                    self.statusItem.button?.title = ""
+                }
+            }
         }
     }
 
-    private func requestDisplayRelease(_ path: String) -> Bool {
+    nonisolated private static func requestDisplayRelease(_ path: String) -> Bool {
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
         address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
@@ -258,7 +268,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         var request = UInt8(ascii: "R")
-        return connected == 0 && Darwin.write(fd, &request, 1) == 1
+        guard connected == 0, Darwin.write(fd, &request, 1) == 1 else { return false }
+        var response = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        var result: UInt8 = 0
+        return Darwin.poll(&response, 1, 5000) > 0 && Darwin.read(fd, &result, 1) == 1 && result == UInt8(ascii: "Y")
     }
 
     // MARK: - Actions

@@ -2284,14 +2284,18 @@ fn spawn_primary_overlay_watcher(
             if let Some(idle) = &offer {
                 tokio::select! {
                     _ = tracker.notify.notified() => {},
-                    _ = idle.requested() => {
+                    mut reply = idle.requested() => {
+                        use tokio::io::AsyncWriteExt;
                         // Serialize with setup, including the interval before a
                         // resumed capture increments the connection count.
                         let active = tracker.displays.lock().await;
-                        if active.is_none() && tracker.count.load(Ordering::SeqCst) == 0 {
-                            drop(tracker.parked.lock().unwrap().take());
-                        }
+                        let released = active.is_none()
+                            && tracker.count.load(Ordering::SeqCst) == 0
+                            && tracker.parked.lock().unwrap().take().is_some_and(|vd| vd.disconnect());
                         offer = None;
+                        drop(active);
+                        let status = if released { b"Y" } else { b"N" };
+                        let _ = tokio::time::timeout(Duration::from_secs(1), reply.write_all(status)).await;
                         continue;
                     }
                 }

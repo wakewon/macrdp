@@ -139,6 +139,19 @@ impl AttachedDisplays {
         self.layout.preserve_extended(&self.ids());
     }
 
+    // Only acknowledge a menu request after the display owner has exited
+    // and WindowServer confirms removal. A failed query is not confirmation.
+    pub fn disconnect(self) -> bool {
+        #[cfg(target_os = "macos")]
+        let ids = self.ids();
+        drop(self);
+        #[cfg(target_os = "macos")]
+        return super::macos::online_displays()
+            .is_ok_and(|online| ids.iter().all(|id| !online.contains(id)));
+        #[cfg(not(target_os = "macos"))]
+        true
+    }
+
     pub fn park(&mut self) {
         self.target.clear();
         *self
