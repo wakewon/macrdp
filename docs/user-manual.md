@@ -250,6 +250,8 @@ virtual display attached does not keep the desktop private.
 
 #### Lock while away (experimental)
 
+![Detach with disconnect locking on and automatic display removal off](images/manual/settings-display-lock.png)
+
 In a Detach or Blank mode, you can choose each of these options separately.
 
 - **Automatically lock the Mac on disconnect** waits about 25 seconds by default so you can
