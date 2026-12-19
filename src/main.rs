@@ -344,7 +344,7 @@ struct Args {
     #[arg(long)]
     allow_sleep: bool,
 
-    /// Attach a virtual display for the lifetime of the server. Disconnect
+    /// Keep a virtual display attached between connections. Disconnect
     /// it manually while idle or opt into --release-display-after-lock.
     /// macOS may move windows as the display is added, resized or removed.
     ///
@@ -359,10 +359,10 @@ struct Args {
     /// (mstsc "Use all my monitors"). The virtual display serves the client's
     /// primary monitor and macrdp adds one virtual display per other monitor,
     /// arranged like the client's. Requires --virtual-display; not yet with
-    /// --virtual-display-hidpi, the headless modes (--capture-primary,
+    /// the headless modes (--capture-primary,
     /// --detach-primary, --shield-primary, --make-primary) or
     /// --no-client-resolution. Each monitor gets its own capture and H.264
-    /// surface. Not yet: live layout changes, blank recovery. Config:
+    /// surface at 1x. A single Retina client can still use 2x. Config:
     /// MULTI_MONITOR=1. See docs/multi-monitor-design.md.
     #[arg(long)]
     multi_monitor: bool,
@@ -385,10 +385,10 @@ struct Args {
     virtual_display_hidpi: Option<VdHidpiArg>,
 
     /// Promote the virtual display to be the system's primary display
-    /// while connected — the one with the menu bar, where
+    /// while attached — the one with the menu bar, where
     /// new app windows open. Use this when you want to drive the
     /// remote desktop as your "main" workspace (e.g. headless remote
-    /// use). Restored on disconnect; the underlying CGConfigure call is
+    /// use). Restored on removal. The underlying CGConfigure call is
     /// session-scoped so the layout also reverts on user logout if
     /// macrdp exits uncleanly (signal, crash). Only valid with
     /// --virtual-display.
@@ -431,16 +431,10 @@ struct Args {
     #[arg(long)]
     shield_primary: bool,
 
-    /// Detach forces gathering on connect. Returning windows to an unlocked
-    /// Mac still requires this flag. Changing the main display is independent.
-    /// Make windows follow you between the local built-in screen and the
-    /// remote virtual display (opt-in; needs --virtual-display, in plain mode
-    /// or a headless mode). macOS already rehomes windows on removal.
-    /// With this flag, the last-client
-    /// disconnect sweeps windows back onto the built-in display (so
-    /// the Mac is usable locally), and a reconnect auto-gathers them onto
-    /// the virtual display the client sees (so you don't need Ctrl+Alt+G).
-    /// Reuses the same window-gather machinery as the Ctrl+Alt+G hotkey.
+    /// Gather existing windows onto the virtual display on connect. On a
+    /// normal disconnect with locking off, return them to the physical main
+    /// display. Detach always gathers but still requires this flag to return
+    /// windows. A retained locked display keeps its windows.
     #[arg(long)]
     restore_windows_on_disconnect: bool,
 
