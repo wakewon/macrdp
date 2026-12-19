@@ -109,7 +109,8 @@ def test(kind, port):
             ready = path / "ready"
             wait_for(board, ready.exists)
             native = tuple(map(int, ready.read_text().split()))
-            args = [binary, "--bind", f"127.0.0.1:{port}", "--skip-auth", "--allow-sleep",
+            # Keep the product's normal display wake assertion on this hosted VM.
+            args = [binary, "--bind", f"127.0.0.1:{port}", "--skip-auth",
                     "--username", "boardtest", "--password", "loopback-only", "--no-h264",
                     "--cert-dir", path / "certs", "--log-dir", path]
             if os.environ.get("FAST_CAPTURE") == "true":
