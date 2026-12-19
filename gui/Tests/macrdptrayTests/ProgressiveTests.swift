@@ -2,9 +2,12 @@ import XCTest
 @testable import macrdptray
 
 final class ProgressiveTests: XCTestCase {
-    func testOptInSurvivesTemporaryExclusion() {
+    func testDailyDefaultAndSavedPreferenceSurviveTemporaryExclusion() {
         let controller = AppController()
         let model = SettingsModel(controller: controller, sample: ["ENABLE_UDP_MULTITRANSPORT": "1"])
+        XCTAssertTrue(model.progressiveBinding.wrappedValue)
+        XCTAssertFalse(model.isDirty)
+        model.progressiveBinding.wrappedValue = false
         XCTAssertFalse(model.progressiveBinding.wrappedValue)
         model.progressiveBinding.wrappedValue = true
         XCTAssertTrue(model.progressiveBinding.wrappedValue)
@@ -25,10 +28,42 @@ final class ProgressiveTests: XCTestCase {
         }
     }
 
-    func testOptInUsesTheSameBooleanSpellingsAsTheServer() {
+    func testLegacyPreferenceRemainsEditableWithoutRewritingTheFileOnOpen() {
         let controller = AppController()
-        for value in ["0", "off", "no", "false", "maybe", ""] {
+        let model = SettingsModel(controller: controller, sample: ["DISABLE_PROGRESSIVE": "1"])
+        XCTAssertFalse(model.progressiveBinding.wrappedValue)
+        XCTAssertFalse(model.isDirty)
+        model.progressiveBinding.wrappedValue = true
+        XCTAssertEqual(model.draft["DISABLE_PROGRESSIVE"], "0")
+        XCTAssertNil(model.draft["ENABLE_PROGRESSIVE"])
+        XCTAssertTrue(model.progressiveBinding.wrappedValue)
+    }
+
+    func testExplicitEnableTakesPrecedenceAndEditsKeepBothKeysInSync() {
+        let controller = AppController()
+        let model = SettingsModel(controller: controller, sample: [
+            "ENABLE_PROGRESSIVE": "1", "DISABLE_PROGRESSIVE": "1"
+        ])
+        XCTAssertTrue(model.progressiveBinding.wrappedValue)
+        XCTAssertFalse(model.isDirty)
+        model.progressiveBinding.wrappedValue = false
+        XCTAssertEqual(model.draft["ENABLE_PROGRESSIVE"], "0")
+        XCTAssertEqual(model.draft["DISABLE_PROGRESSIVE"], "1")
+        model.progressiveBinding.wrappedValue = true
+        XCTAssertEqual(model.draft["ENABLE_PROGRESSIVE"], "1")
+        XCTAssertEqual(model.draft["DISABLE_PROGRESSIVE"], "0")
+    }
+
+    func testPreferenceUsesTheSameBooleanSpellingsAsTheServer() {
+        let controller = AppController()
+        for value in ["0", "off", "no", "false"] {
             let model = SettingsModel(controller: controller, sample: ["ENABLE_PROGRESSIVE": value])
+            XCTAssertFalse(model.progressiveBinding.wrappedValue, value)
+        }
+        for value in ["maybe", ""] {
+            let model = SettingsModel(controller: controller, sample: ["ENABLE_PROGRESSIVE": value])
+            XCTAssertTrue(model.progressiveBinding.wrappedValue, value)
+            model.setBool("DISABLE_PROGRESSIVE", true)
             XCTAssertFalse(model.progressiveBinding.wrappedValue, value)
         }
         let model = SettingsModel(controller: controller, sample: ["ENABLE_PROGRESSIVE": "Yes"])

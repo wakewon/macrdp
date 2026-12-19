@@ -6,7 +6,7 @@
 
 A native RDP server for macOS, written in Rust on top of [IronRDP]. Connect from `mstsc`, the Windows App / Microsoft Remote Desktop, or FreeRDP and drive your Mac — authenticated against your local Mac account (NLA/CredSSP, TLS). What you get:
 
-- **Desktop:** H.264 video (hardware-encoded, on by default, with optional adaptive bitrate), optional RemoteFX Progressive for compatible AVC-disabled clients, or legacy bitmaps. The session follows your client's resolution and supports keyboard input (non-US layouts auto-detected) and the real mouse cursor.
+- **Desktop:** Hardware-encoded H.264 with optional adaptive bitrate, [RemoteFX Progressive](docs/video.md#choosing-a-video-codec) by default for eligible clients that disable AVC, or legacy bitmaps. The session follows your client's resolution and supports keyboard input (non-US layouts auto-detected) and the real mouse cursor.
 - **Clipboard & files:** text, images and rich text both ways; copy files and folders between Mac and Windows.
 - **Audio:** Mac audio to the client; the client's microphone as a real Mac input device *(experimental)*.
 - **Devices from the client:** drives mounted in Finder (read-write), smart cards for macOS apps, the webcam as a real Mac camera, and USB devices *(experimental)*.

@@ -301,11 +301,12 @@ MACRDP_MODS_RESYNC_IDLE_MS=10000  # env-only: after this many ms with no input,
                           #   lock-state check. See the auto-unlock note in
                           #   known-quirks.md. macOS-only.
 --no-h264                 # legacy bitmaps only (ENABLE_H264=0). AVC420 is on by
-                          #   default. Optional RemoteFX Progressive needs
+                          #   default. RemoteFX Progressive is also on and needs
                           #   AVC_DISABLED on the negotiated EGFX 10.4–10.7 set and
                           #   no --multi-monitor, --capture-nv12 or --udp-migrate-egfx.
-                          #   ENABLE_PROGRESSIVE=1 (env MACRDP_ENABLE_PROGRESSIVE=1)
-                          #   enables Progressive. It is off by default.
+                          #   To disable only Progressive, set ENABLE_PROGRESSIVE=0
+                          #   (env MACRDP_ENABLE_PROGRESSIVE=0). The old setting
+                          #   DISABLE_PROGRESSIVE=1 still works.
                           #   --enable-h264 remains accepted and does nothing.
 --h264-max-unacked-frames N # cap how many shipped frames may be awaiting the
                           #   client's FrameAcknowledge on the TCP path; past it,
