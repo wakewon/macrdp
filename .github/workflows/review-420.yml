@@ -195,3 +195,29 @@ jobs:
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: bash checks/verification/live/run.sh "$PWD/target/debug/macrdp"
+  geometry:
+    needs: target
+    if: contains(needs.target.outputs.tasks, 'geometry')
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+          sparse-checkout: verification/live
+      - name: Compare the primary screen fixture with and without menu bar constraints
+        if: runner.environment == 'github-hosted'
+        run: |
+          cd "$RUNNER_TEMP"
+          for version in NSWindow BoardWindow; do
+            sed -e "s/let window = BoardWindow(/let window = ${version}(/" \
+                -e '/boards.forEach { \$0.diagnose() }/a\
+                      exit(0)
+            ' "$GITHUB_WORKSPACE/verification/live/board.swift" > "$version.swift"
+            swiftc "$version.swift" -o "$version"
+            echo "Running $version"
+            touch scroll
+            "./$version"
+            test -e idle
+            rm idle
+          done
