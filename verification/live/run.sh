@@ -13,6 +13,9 @@ export PKG_CONFIG_PATH="$(brew --prefix freerdp)/lib/pkgconfig:${PKG_CONFIG_PATH
 pkg-config --modversion freerdp3 winpr3
 clang -std=c11 -D_DARWIN_C_SOURCE -O2 "$here/client.c" -o "$work/client" $(pkg-config --cflags --libs freerdp3 winpr3)
 swiftc "$here/board.swift" -o "$work/board"
+if [[ "${OBSERVE_CAPTURE:-}" == true ]]; then
+    swiftc -swift-version 5 "$here/witness.swift" -o "$work/witness"
+fi
 
 # Never change TCC. Distinguish lack of screen capture on the runner from
 # a client, server or pixel failure. No Accessibility permission is required.
@@ -120,7 +123,11 @@ def test(kind, port):
                 if kind.startswith("virtual"):
                     args += ["--virtual-display", "--no-client-resolution"]
             print(f"Native {native}, target {width}x{height}, --no-h264", flush=True)
-            with background(args, path) as server:
+            with contextlib.ExitStack() as processes:
+                if os.environ.get("OBSERVE_CAPTURE") == "true":
+                    witness = processes.enter_context(background([root / "witness"], path))
+                    wait_for(witness, (path / "witness-ready").exists)
+                server = processes.enter_context(background(args, path))
                 def listening():
                     with socket.socket() as sock:
                         sock.settimeout(.25)
