@@ -1,0 +1,210 @@
+name: Session display and mobile preview
+
+on:
+  push:
+    branches: [codex/session-display-mobile]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  CARGO_NET_RETRY: '10'
+  RUSTFLAGS: '-D warnings'
+  RUST_BACKTRACE: '1'
+
+jobs:
+  stubs:
+    if: github.repository == 'wakewon/macrdp'
+    name: test (Linux stubs)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      RUSTFLAGS: ''
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - run: scripts/check-ironrdp-pin.sh
+      - uses: actions-rust-lang/setup-rust-toolchain@46268bd060767258de96ed93c1251119784f2ab6 # v1.16.1
+        with:
+          toolchain: '1.95.0'
+          cache: false
+      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+      - run: cargo test --locked
+      - name: Verify Progressive output with the FreeRDP decoder
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends freerdp3-dev pkg-config
+          scripts/test-progressive-freerdp.sh
+
+  controller:
+    if: github.repository == 'wakewon/macrdp'
+    name: Test languages, icons and setup guide
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Check controller translation coverage
+        run: python3 scripts/check-translations.py
+      - name: Test the Swift controller
+        run: swift test --package-path gui
+
+  macos:
+    if: github.repository == 'wakewon/macrdp'
+    name: ${{ matrix.task }} (macOS arm64)
+    runs-on: macos-15
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [test, package]
+    steps:
+      - uses: step-security/harden-runner@9af89fc71515a100421586dfdb3dc9c984fbf411 # v2.19.4
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Check Apple Silicon runner and IronRDP pin
+        run: |
+          test "$(uname -m)" = arm64
+          scripts/check-ironrdp-pin.sh
+      - uses: actions-rust-lang/setup-rust-toolchain@46268bd060767258de96ed93c1251119784f2ab6 # v1.16.1
+        with:
+          toolchain: '1.95.0'
+          components: rustfmt,clippy
+          cache: false
+      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+        with:
+          key: session-mobile-${{ matrix.task }}
+          workspaces: |
+            .
+            ifd-handler
+
+      - name: Check formatting and run macOS tests
+        if: matrix.task == 'test'
+        run: |
+          cargo fmt --all -- --check
+          cargo test --locked
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked progressive -- --nocapture
+
+      # WindowServer smoke test on a disposable GitHub-hosted Mac only.
+      # No RDP service, capture grants or changes to the developer's Mac.
+      - name: Check real virtual display rotation, release and ColorSync reuse
+        if: matrix.task == 'test' && runner.environment == 'github-hosted'
+        run: |
+          set -o pipefail
+          for case in session_display_windowserver_cycles stable_identity_is_exclusive_and_reused_live detach_owner_cycle; do
+            cargo test --locked "$case" -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/$case.log"
+            grep -E 'test result: ok. [1-9][0-9]* passed' "$RUNNER_TEMP/$case.log"
+          done
+
+      # The tray build also compiles the HUD and shield helpers. Both scripts
+      # copy only to the runner's staging directory. No LaunchAgent is loaded.
+      - name: Build and sign the preview apps
+        if: matrix.task == 'package'
+        env:
+          APP_DIR: ${{ runner.temp }}/preview
+          ICON_DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+          CODESIGN_IDENTITY: '-'
+        run: |
+          # Build the controller alongside the Rust server. Both write to
+          # separate staging bundles. Wait for the Swift helpers before embedding.
+          cargo build --release --locked &
+          server_build=$!
+          gui/make-tray-app.sh
+          wait "$server_build"
+          cargo build --release --locked --manifest-path ifd-handler/Cargo.toml
+          SKIP_BUILD=1 packaging/make-app.sh
+          resources="$APP_DIR/macrdp.app/Contents/Resources"
+          for table in gui/Sources/macrdptray/Localizations/*.lproj/*.strings; do
+            cmp "$table" "$APP_DIR/macrdpController.app/Contents/Resources/${table#*/Localizations/}"
+          done
+          for table in packaging/localizations/server/*.lproj/*.strings; do
+            cmp "$table" "$resources/${table#*/server/}"
+          done
+          cmp packaging/icon.png "$resources/macrdp-icon.png"
+          cmp packaging/icon.png "$APP_DIR/macrdpController.app/Contents/Resources/macrdp-icon.png"
+          for bundle in macrdp macrdpController; do
+            contents="$APP_DIR/$bundle.app/Contents"
+            test "$(plutil -extract CFBundleIconName raw "$contents/Info.plist")" = AppIcon
+            test -s "$contents/Resources/AppIcon.icns"
+            test -s "$contents/Resources/Assets.car"
+            DEVELOPER_DIR="$ICON_DEVELOPER_DIR" xcrun assetutil --info "$contents/Resources/Assets.car" > "$RUNNER_TEMP/$bundle-icons.json"
+            grep -iE '"(Appearance|Name|AssetType|RenditionName)"' "$RUNNER_TEMP/$bundle-icons.json" | sort -u
+          done
+          test -x "$resources/macrdphud"
+          test -x "$resources/macrdpshield"
+          test -f "$resources/ifd-macrdp.bundle/Contents/MacOS/libifd_macrdp.dylib"
+          test -d "$resources/macrdp-mic.driver"
+          codesign --verify --deep --strict "$APP_DIR/macrdp.app"
+          codesign --verify --deep --strict "$APP_DIR/macrdpController.app"
+
+      - name: Validate passive permission probe from the signed bundle
+        if: matrix.task == 'package' && runner.environment == 'github-hosted'
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, subprocess
+          server = pathlib.Path(os.environ["RUNNER_TEMP"]) / "preview/macrdp.app/Contents/MacOS/macrdp"
+          folder = pathlib.Path.home() / "Library/Application Support/macrdp"
+          before = set(folder.glob("*"))
+          for _ in range(2):
+              probe = subprocess.run([server, "--permission-probe"], capture_output=True, timeout=8)
+              assert probe.returncode in (80, 81, 82, 83, 84, 85), probe.returncode
+              assert not probe.stdout, "the probe should not run server startup"
+          assert set(folder.glob("*")) == before, "the probe created server state"
+          print("Two passive permission probes exited without launching the server.")
+          PY
+      - name: Render dark and light previews for every bundled language
+        if: matrix.task == 'package'
+        run: |
+          controller="$RUNNER_TEMP/preview/macrdpController.app/Contents/MacOS/macrdptray"
+          "$controller" --render-setup "$RUNNER_TEMP/guide"
+          "$controller" --render-screenshots "$RUNNER_TEMP/guide"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: matrix.task == 'package'
+        with:
+          name: setup-guide
+          path: ${{ runner.temp }}/guide/*.png
+          if-no-files-found: error
+          retention-days: 30
+
+      # Use hdiutil directly to avoid interactive Finder automation in CI.
+      # These ad-hoc builds lack USB and camera entitlements and notarization.
+      - name: Make a disk image and checksum
+        if: matrix.task == 'package'
+        run: |
+          stage="$RUNNER_TEMP/preview"
+          cp LICENSE-* docs/session-mobile.zh-CN.md "$stage/"
+          ln -s /Applications "$stage/Applications"
+          name="macrdp-arm64-adhoc-${GITHUB_SHA:0:12}.dmg"
+          mkdir -p dist/preview
+          cd dist/preview
+          hdiutil create -volname "macrdp preview" -srcfolder "$stage" -format UDZO "$name"
+          # The runner may still have a newly created image open. Retry
+          # verification briefly, and never upload an unverified image.
+          for attempt in 1 2 3 4; do
+            if hdiutil verify "$name"; then break; fi
+            if [[ "$attempt" == 4 ]]; then exit 1; fi
+            sleep "$((attempt * 2))"
+          done
+          shasum -a 256 "$name" > "$name.sha256"
+          cat "$name.sha256"
+      - name: Upload preview
+        if: matrix.task == 'package'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macrdp-arm64-adhoc-${{ github.sha }}
+          path: dist/preview/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
