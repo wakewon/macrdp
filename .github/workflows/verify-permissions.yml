@@ -1,0 +1,67 @@
+name: Verify macOS permissions
+on:
+  push:
+    branches: [codex/verify-macos27-permissions]
+
+permissions:
+  contents: read
+jobs:
+  server:
+    if: github.repository == 'wakewon/macrdp' && !contains(github.event.head_commit.message, '[gui only]')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_NET_RETRY: '10'
+      RUSTFLAGS: ${{ matrix.os == 'macos-15' && '-D warnings' || '' }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@46268bd060767258de96ed93c1251119784f2ab6
+        with:
+          toolchain: '1.95.0'
+          components: rustfmt,clippy
+          cache: false
+      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
+        with:
+          key: session-mobile-test
+      - run: cargo test --locked
+      - if: always()
+        run: cargo fmt --all -- --check
+      - if: always() && runner.os == 'macOS'
+        run: cargo clippy --locked --all-targets -- -D warnings
+  controller:
+    if: github.repository == 'wakewon/macrdp' && !contains(github.event.head_commit.message, '[server only]')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26, xcode-27]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - run: sw_vers && swift --version
+      - run: python3 scripts/check-translations.py
+      - if: always()
+        run: swift test --package-path gui
+      - name: Render guide and settings with sample data on a hosted runner
+        if: always() && runner.environment == 'github-hosted'
+        run: |
+          swift build --package-path gui -c release --product macrdptray
+          mkdir -p gui/.build/macrdp.app/Contents/Resources
+          cp packaging/icon.png gui/.build/macrdp.app/Contents/Resources/macrdp-icon.png
+          gui/.build/release/macrdptray --render-setup previews
+          gui/.build/release/macrdptray --render-screenshots previews
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: preview-${{ matrix.os }}
+          path: previews/*.png
+          if-no-files-found: error
