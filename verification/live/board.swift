@@ -75,6 +75,7 @@ final class Board: NSView {
 
 final class Fixture {
     var windows: [NSWindow] = []
+    var marks: [NSWindow] = []
     var lastFrames: [NSRect] = []
     var boards: [Board] { windows.compactMap { $0.contentView as? Board } }
     var tick = 0
@@ -112,23 +113,35 @@ final class Fixture {
                 board.needsDisplay = true
             }
         } else if tick == 56 {
+            // Expose the same white stroke through a tiny borderless window.
+            // Unlike an offscreen view cache, ordering the mark is a direct
+            // WindowServer operation. Do not invalidate the board underneath.
             for board in boards {
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
-                board.caret = true
-                board.setNeedsDisplay(board.cursor.insetBy(dx: -1, dy: -1))
-                board.displayIfNeeded()
-                board.window?.displayIfNeeded()
-                CATransaction.commit()
+                guard let window = board.window else { continue }
+                if ProcessInfo.processInfo.environment["NATIVE_INVALIDATION"] == "true" {
+                    board.caret = true
+                    board.setNeedsDisplay(board.cursor.insetBy(dx: -1, dy: -1))
+                } else {
+                    let rect = window.convertToScreen(board.convert(board.cursor, to: nil)).integral
+                    let mark = BoardWindow(contentRect: rect, styleMask: [.borderless],
+                                           backing: .buffered, defer: false)
+                    mark.level = NSWindow.Level(rawValue: window.level.rawValue + 1)
+                    mark.hasShadow = false
+                    mark.ignoresMouseEvents = true
+                    mark.animationBehavior = .none
+                    mark.isOpaque = true
+                    mark.backgroundColor = .white
+                    mark.setFrame(rect, display: true)
+                    mark.orderFrontRegardless()
+                    marks.append(mark)
+                    print("Small WindowServer marker frame=\(mark.frame)")
+                }
             }
-            // Commit the single small edit now. No follow-up redraw, pointer
-            // motion or screenshot request may be needed to reveal it.
-            CATransaction.flush()
             print("Board committed its final mark at \(Date())")
             try! Data().write(to: URL(fileURLWithPath: "idle"))
             // No further invalidation. A lost final paint stays lost.
         } else if tick == 68 {
-            boards.forEach { $0.diagnose() }
+            if marks.isEmpty { boards.forEach { $0.diagnose() } }
         }
     }
 }

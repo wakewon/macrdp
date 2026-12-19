@@ -226,6 +226,7 @@ jobs:
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
           OBSERVE_CAPTURE: ${{ contains(needs.target.outputs.tasks, 'observe') }}
+          NATIVE_INVALIDATION: ${{ contains(needs.target.outputs.tasks, 'view') }}
           MIRROR_ONLY: ${{ contains(needs.target.outputs.tasks, 'mirrors') }}
           FAST_CAPTURE: ${{ contains(needs.target.outputs.tasks, 'fps60') }}
           PACED_CASES: ${{ contains(needs.target.outputs.tasks, 'paced') }}
@@ -251,6 +252,7 @@ jobs:
             ' "$GITHUB_WORKSPACE/verification/live/board.swift" > "$version.swift"
             swiftc "$version.swift" -o "$version"
             echo "Running $version"
+            export NATIVE_INVALIDATION=true
             touch scroll
             "./$version"
             test -e idle

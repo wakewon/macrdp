@@ -103,7 +103,8 @@ static int verify(rdpContext* ctx, int w, int h) {
     int progress = -1, final = 0, bad = -1, caret = -1;
     // Give a loaded runner a bounded time to draw the first frame.
     // Report delivery latency separately from the two-second stability check.
-    const int timeout = 75;
+    const int timeout = 30;
+    double edited = 0;
     while (!freerdp_shall_disconnect_context(ctx) && elapsed() - started < timeout) {
         HANDLE events[MAXIMUM_WAIT_OBJECTS];
         DWORD n = freerdp_get_event_handles(ctx, events, MAXIMUM_WAIT_OBJECTS);
@@ -135,7 +136,13 @@ static int verify(rdpContext* ctx, int w, int h) {
             usleep(1200000);
             continue;
         }
-        if (final && !bad && caret == 1 && access("idle", F_OK) == 0) {
+        if (final && !edited && access("idle", F_OK) == 0)
+            edited = now;
+        if (edited && !stable && now - edited > 5) {
+            fprintf(stderr, "Timed out 5s after the final isolated edit\n");
+            return 1;
+        }
+        if (final && !bad && caret == 1 && edited) {
             if (!stable) {
                 stable = now;
                 printf("Final decoded mark after %.2fs since scroll start\n", now - scrolling);
