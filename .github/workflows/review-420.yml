@@ -93,3 +93,82 @@ jobs:
           path: previews/*.png
           if-no-files-found: error
           retention-days: 10
+  standalone:
+    needs: target
+    if: contains(needs.target.outputs.tasks, 'split')
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - change: identity
+            ref: 3e9030231837e781d81455e15ea9f3111a483ee2
+          - change: owner
+            ref: a2814b5cfc1dd6e8021347b3db04f8d576dfcc7d
+          - change: reconnect
+            ref: b405fe3882fa3be2de961c09ba57d5600cb6dd3f
+          - change: audio
+            ref: 54dc0a96bacff934b04191a542ad82d475452111
+    runs-on: macos-15
+    name: "Standalone ${{ matrix.change }}"
+    timeout-minutes: 25
+    env:
+      RUSTFLAGS: '-D warnings'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+          fetch-depth: 2
+      - run: test "$(git rev-parse HEAD^)" = "${{ needs.target.outputs.ref }}"
+      - uses: actions-rust-lang/setup-rust-toolchain@46268bd060767258de96ed93c1251119784f2ab6
+        with:
+          toolchain: '1.95.0'
+          components: rustfmt,clippy
+          cache: false
+      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
+        with:
+          key: session-mobile-test
+      - run: cargo test --locked
+      - if: always()
+        run: cargo fmt --all -- --check
+      - if: always()
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - if: matrix.change == 'identity' && runner.environment == 'github-hosted'
+        run: |
+          cargo test --locked stable_identity_is_exclusive_and_reused_live -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/check.log"
+          grep 'test result: ok. 1 passed' "$RUNNER_TEMP/check.log"
+  live:
+    needs: target
+    if: contains(needs.target.outputs.tasks, 'live')
+    runs-on: macos-15
+    timeout-minutes: 28
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+      RUSTFLAGS: '-D warnings'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+          sparse-checkout: verification/live
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: ${{ needs.target.outputs.ref }}
+          persist-credentials: false
+          path: candidate
+      - uses: actions-rust-lang/setup-rust-toolchain@46268bd060767258de96ed93c1251119784f2ab6
+        with:
+          toolchain: '1.95.0'
+          cache: false
+      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
+        with:
+          workspaces: candidate
+          shared-key: live-420
+      - run: brew install freerdp pkgconf
+      - run: cargo build --locked --manifest-path candidate/Cargo.toml
+      - name: Real FreeRDP client over loopback with capture on a disposable Mac
+        if: runner.environment == 'github-hosted'
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: bash verification/live/run.sh "$PWD/candidate/target/debug/macrdp"
