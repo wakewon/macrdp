@@ -1,0 +1,95 @@
+name: Check review branches
+on:
+  push:
+    branches: [codex/verify-reviews-420]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_NET_RETRY: "10"
+  RUST_BACKTRACE: "1"
+jobs:
+  target:
+    runs-on: ubuntu-latest
+    if: github.repository == 'wakewon/macrdp'
+    outputs:
+      ref: ${{ steps.get.outputs.ref }}
+      tasks: ${{ steps.get.outputs.tasks }}
+    steps:
+      - id: get
+        env:
+          SUBJECT: ${{ github.event.head_commit.message }}
+        run: |
+          read -r name ref tasks <<< "$SUBJECT"
+          [[ $ref =~ ^[0-9a-f]{40}$ ]]
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "tasks=$tasks" >> "$GITHUB_OUTPUT"
+          echo "$name: $ref ($tasks)"
+  rust:
+    needs: target
+    if: contains(needs.target.outputs.tasks, 'rust')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    env:
+      RUSTFLAGS: ${{ matrix.os == 'macos-15' && '-D warnings' || '' }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: ${{ needs.target.outputs.ref }}
+          persist-credentials: false
+      - run: git rev-parse HEAD
+      - uses: actions-rust-lang/setup-rust-toolchain@46268bd060767258de96ed93c1251119784f2ab6
+        with:
+          toolchain: '1.95.0'
+          components: rustfmt,clippy
+          cache: false
+      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
+        with:
+          key: session-mobile-test
+      - run: cargo test --locked
+      - if: always()
+        run: cargo fmt --all -- --check
+      - if: always() && runner.os == 'macOS'
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Exercise hosted WindowServer
+        if: always() && runner.os == 'macOS' && runner.environment == 'github-hosted' && contains(needs.target.outputs.tasks, 'display')
+        run: |
+          for case in session_display_windowserver_cycles stable_identity_is_exclusive_and_reused_live detach_owner_cycle; do
+            cargo test --locked "$case" -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/$case.log"
+            grep -E 'test result: ok. [1-9][0-9]* passed' "$RUNNER_TEMP/$case.log"
+          done
+      - name: FreeRDP Progressive decoder
+        if: always() && runner.os == 'Linux' && contains(needs.target.outputs.tasks, 'codec')
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends freerdp3-dev pkg-config
+          scripts/test-progressive-freerdp.sh
+  gui:
+    needs: target
+    if: contains(needs.target.outputs.tasks, 'gui')
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: ${{ needs.target.outputs.ref }}
+          persist-credentials: false
+      - run: git rev-parse HEAD
+      - run: python3 scripts/check-translations.py
+      - if: always()
+        run: swift test --package-path gui
+      - if: always()
+        run: |
+          swift build --package-path gui --product macrdptray --configuration release
+          gui/.build/release/macrdptray --render-screenshots previews
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: preview-macos-15
+          path: previews/*.png
+          if-no-files-found: error
+          retention-days: 10
