@@ -48,6 +48,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// The tabbed Settings window (SettingsWindow.swift); nil while closed.
     var settingsWindowController: SettingsWindowController?
     var setupWindowController: SetupWindowController?
+    var inputPanel: InputSetupPanel?
     var aboutWindowController: AboutWindowController?
     lazy var setupModel = SetupModel(controller: self)
 
