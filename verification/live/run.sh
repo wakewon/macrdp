@@ -1,0 +1,105 @@
+#!/bin/bash
+# Only for the disposable GitHub macOS runner. Refuse local / self-hosted runs.
+set -euo pipefail
+if [[ "${GITHUB_ACTIONS:-}" != true || "${RUNNER_OS:-}" != macOS || "${RUNNER_ENVIRONMENT:-}" != github-hosted ]]; then
+    echo "Requires an ephemeral GitHub-hosted macOS runner." >&2
+    exit 2
+fi
+bin="${1:?absolute path to macrdp}"
+here="$(cd "$(dirname "$0")" && pwd)"
+work="$(mktemp -d "$RUNNER_TEMP/bitmap-live.XXXXXXXX")"
+trap 'rm -rf "$work"' EXIT
+export PKG_CONFIG_PATH="$(brew --prefix freerdp)/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+pkg-config --modversion freerdp3 winpr3
+clang -std=c11 -D_DARWIN_C_SOURCE -O2 "$here/client.c" -o "$work/client" $(pkg-config --cflags --libs freerdp3 winpr3)
+swiftc "$here/board.swift" -o "$work/board"
+
+# Never change TCC. Distinguish lack of screen capture on the runner from
+# a client, server or pixel failure. No Accessibility permission is required.
+probe=0
+"$bin" --permission-probe || probe=$?
+echo "Passive permission probe exit: $probe"
+case $probe in
+    81|83|85) ;;
+    80|82|84) echo "::error::Screen Recording unavailable on this runner. No live capture attempted."; exit 3 ;;
+    *) echo "::error::Unexpected probe result."; exit 1 ;;
+esac
+
+python3 - "$bin" "$work" <<'PY'
+import contextlib, os, pathlib, socket, subprocess, sys, time
+
+binary, root = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+
+@contextlib.contextmanager
+def background(args, folder):
+    proc = subprocess.Popen(args, cwd=folder, env={**os.environ, "MACRDP_HEALTHCHECK": "0"})
+    try:
+        yield proc
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=7)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+def wait_for(proc, predicate):
+    for _ in range(160):
+        if proc.poll() is not None:
+            raise RuntimeError(f"{proc.args[0]} exited {proc.returncode}")
+        if predicate():
+            return
+        time.sleep(.125)
+    raise TimeoutError(f"{proc.args[0]} did not become ready")
+
+def test(kind, port):
+    path = root / kind
+    path.mkdir()
+    print(f"::group::FreeRDP legacy {kind}", flush=True)
+    try:
+        with background([root / "board"], path) as board:
+            ready = path / "ready"
+            wait_for(board, ready.exists)
+            native = tuple(map(int, ready.read_text().split()))
+            args = [binary, "--bind", f"127.0.0.1:{port}", "--skip-auth", "--allow-sleep",
+                    "--username", "boardtest", "--password", "loopback-only", "--no-h264",
+                    "--cert-dir", path / "certs", "--log-dir", path]
+            if kind == "native":
+                width, height = native
+                args += ["--no-client-resolution"]
+            else:
+                width, height = (1200, 590) if kind == "scaled" else (1920, 1080)
+                args += ["--width", str(width), "--height", str(height)]
+                if kind == "virtual":
+                    args += ["--virtual-display", "--no-client-resolution"]
+            print(f"Native {native}, target {width}x{height}, --no-h264", flush=True)
+            with background(args, path) as server:
+                def listening():
+                    with socket.socket() as sock:
+                        sock.settimeout(.25)
+                        return sock.connect_ex(("127.0.0.1", port)) == 0
+                wait_for(server, listening)
+                subprocess.run([root / "client", str(port), str(width), str(height)],
+                               cwd=path, timeout=75, check=True)
+                if board.poll() is not None or not (path / "idle").exists():
+                    raise RuntimeError("fixture did not reach the static final frame")
+        log = (path / "macrdp.log").read_text(errors="replace")
+        if "video codec: legacy bitmap path" not in log:
+            raise RuntimeError("server did not confirm the legacy bitmap path")
+        if ("SCK scales the capture" in log) != (kind == "scaled"):
+            raise RuntimeError("unexpected scaling mode")
+    finally:
+        for log in path.glob("macrdp.log*"):
+            print("\n".join(log.read_text(errors="replace").splitlines()[-55:]))
+        print("::endgroup::", flush=True)
+
+failed = []
+for offset, kind in enumerate(("scaled", "native", "virtual")):
+    try:
+        test(kind, 3395 + offset)
+    except Exception as exc:
+        print(f"::error::{kind}: {exc}", flush=True)
+        failed.append(kind)
+if failed:
+    sys.exit(f"Failed live bitmap cases: {failed}")
+PY
