@@ -2795,7 +2795,7 @@ pub(crate) mod macos {
                     if let Some(dropped_bitmap_updates) = dropped_bitmap_updates {
                         tracing::info!(
                             dropped_bitmap_updates,
-                            "EGFX ready — re-sent the pre-EGFX frame over H.264"
+                            "EGFX ready — re-sent the pre-EGFX frame on the negotiated graphics pipeline"
                         );
                     } else {
                         tracing::debug!(
@@ -3630,7 +3630,7 @@ pub(crate) mod macos {
                         .is_some_and(|gfx| gfx.progressive_repaint_pending(self.was_suppressed))
                 {
                     self.was_suppressed = false;
-                    self.send_held_frame();
+                    self.send_held_frame(None);
                 }
 
                 // While a flush burst OR a debounced resize is pending, don't
