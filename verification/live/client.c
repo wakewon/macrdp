@@ -52,6 +52,36 @@ static int white(const rdpGdi* g, int x, int y) {
     return rgb > 3 * 192 ? 1 : (rgb < 3 * 63 ? 0 : -1);
 }
 
+// Report only aggregate values in the black cell. Acceptance still requires
+// the exact expected center, even if a white patch is found nearby.
+static void marker_stats(const rdpGdi* g) {
+    const int cx = g->width * 17 / 32, cy = g->height * 9 / 20;
+    const int rx = g->width * 28 / 1000, ry = g->height * 46 / 1000;
+    int x0 = rx, y0 = ry, x1 = -rx, y1 = -ry, light = 0, dark = 0, other = 0;
+    for (int y = -ry; y <= ry; ++y) {
+        for (int x = -rx; x <= rx; ++x) {
+            const int value = white(g, cx + x, cy + y);
+            if (value == 1) {
+                ++light;
+                if (x < x0) x0 = x;
+                if (x > x1) x1 = x;
+                if (y < y0) y0 = y;
+                if (y > y1) y1 = y;
+            } else if (!value) {
+                ++dark;
+            } else {
+                ++other;
+            }
+        }
+    }
+    const BYTE* p = g->primary_buffer + (size_t)cy * g->stride + 4 * cx;
+    printf("Decoded marker (%d,%d) center=%d white=%d black=%d other=%d",
+           cx, cy, (p[0] + p[1] + p[2]) / 3, light, dark, other);
+    if (light)
+        printf(" relative white bounds=(%d,%d)..(%d,%d)", x0, y0, x1, y1);
+    puts("");
+}
+
 static int differences(const rdpGdi* g, int final) {
     int bad = 0;
     for (int y = 0; y < 10; ++y) {
@@ -70,7 +100,7 @@ static int differences(const rdpGdi* g, int final) {
 static int verify(rdpContext* ctx, int w, int h) {
     double started = elapsed(), scrolling = 0, stable = 0;
     int progress = -1, final = 0, bad = -1, caret = -1;
-    while (!freerdp_shall_disconnect_context(ctx) && elapsed() - started < 50) {
+    while (!freerdp_shall_disconnect_context(ctx) && elapsed() - started < 25) {
         HANDLE events[MAXIMUM_WAIT_OBJECTS];
         DWORD n = freerdp_get_event_handles(ctx, events, MAXIMUM_WAIT_OBJECTS);
         if (!n || WaitForMultipleObjects(n, events, FALSE, 75) == WAIT_FAILED)
@@ -87,6 +117,8 @@ static int verify(rdpContext* ctx, int w, int h) {
             progress = (int)(now - started) / 3;
             printf("%s: %u paints, %d/160 mismatched cells, stroke=%d\n",
                    final ? "scroll/idle" : "first paint", paints, bad, caret);
+            if (final && access("idle", F_OK) == 0)
+                marker_stats(g);
         }
         if (!final && paints && !bad && caret == 0) {
             FILE* trigger = fopen("scroll", "w");
@@ -102,6 +134,7 @@ static int verify(rdpContext* ctx, int w, int h) {
         if (final && !bad && caret == 1 && access("idle", F_OK) == 0) {
             if (!stable) stable = now;
             if (now - stable >= 2) {
+                marker_stats(g);
                 printf("PASS %dx%d: inverted 160/160 cells + final narrow stroke stable for 2s, "
                        "%u paints, %.2fs since scroll start\n", w, h, paints, now - scrolling);
                 return 0;

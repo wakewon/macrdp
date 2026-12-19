@@ -68,9 +68,9 @@ def test(kind, port):
                 width, height = native
                 args += ["--no-client-resolution"]
             else:
-                width, height = (1200, 590) if kind == "scaled" else (1920, 1080)
+                width, height = {"virtual": (1920, 1080), "scaled-large": (1600, 1200)}.get(kind, (1200, 590))
                 args += ["--width", str(width), "--height", str(height)]
-                if kind == "virtual":
+                if kind.startswith("virtual"):
                     args += ["--virtual-display", "--no-client-resolution"]
             print(f"Native {native}, target {width}x{height}, --no-h264", flush=True)
             with background(args, path) as server:
@@ -80,13 +80,13 @@ def test(kind, port):
                         return sock.connect_ex(("127.0.0.1", port)) == 0
                 wait_for(server, listening)
                 subprocess.run([root / "client", str(port), str(width), str(height)],
-                               cwd=path, timeout=75, check=True)
+                               cwd=path, timeout=40, check=True)
                 if board.poll() is not None or not (path / "idle").exists():
                     raise RuntimeError("fixture did not reach the static final frame")
         log = (path / "macrdp.log").read_text(errors="replace")
         if "video codec: legacy bitmap path" not in log:
             raise RuntimeError("server did not confirm the legacy bitmap path")
-        if ("SCK scales the capture" in log) != (kind == "scaled"):
+        if ("SCK scales the capture" in log) != kind.startswith("scaled"):
             raise RuntimeError("unexpected scaling mode")
     finally:
         for log in path.glob("macrdp.log*"):
@@ -94,7 +94,7 @@ def test(kind, port):
         print("::endgroup::", flush=True)
 
 failed = []
-for offset, kind in enumerate(("scaled", "native", "virtual")):
+for offset, kind in enumerate(("scaled", "native", "virtual", "virtual-ios-1x", "scaled-large")):
     try:
         test(kind, 3395 + offset)
     except Exception as exc:

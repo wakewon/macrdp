@@ -1,5 +1,13 @@
 import AppKit
 
+// A primary screen can have a nonzero menu bar / Dock inset. The fixture
+// must fill the entire captured display, including those insets.
+final class BoardWindow: NSWindow {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
+}
+
 // A disposable WindowServer fixture. All screens get a board, including
 // a virtual display that may only appear after the RDP connection starts.
 final class Board: NSView {
@@ -9,6 +17,36 @@ final class Board: NSView {
     var cursor: NSRect {
         NSRect(x: bounds.width * (17.0 / 32 - 0.004), y: bounds.height * 0.435,
                width: bounds.width * 0.008, height: bounds.height * 0.03)
+    }
+
+    func diagnose() {
+        guard let window = window, let screen = window.screen else {
+            print("Fixture window has no screen")
+            return
+        }
+        let stroke = window.convertToScreen(convert(cursor, to: nil))
+        let x = stroke.midX - screen.frame.minX
+        let y = screen.frame.maxY - stroke.midY
+        print("Fixture screen=\(screen.frame) visible=\(screen.visibleFrame) scale=\(screen.backingScaleFactor) window=\(window.frame) view=\(bounds) cursor=\(cursor) display top-left relative center=(\(x),\(y))")
+        // Render just the synthetic marker and a small border into memory.
+        // This offscreen operation neither invalidates the view nor saves an image.
+        let area = cursor.insetBy(dx: -3, dy: -3).integral
+        guard let rep = bitmapImageRepForCachingDisplay(in: area) else {
+            print("Fixture offscreen cache unavailable")
+            return
+        }
+        cacheDisplay(in: area, to: rep)
+        var black = 0, white = 0, center = -1
+        for y in 0..<rep.pixelsHigh {
+            for x in 0..<rep.pixelsWide {
+                guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                let brightness = Int((color.redComponent + color.greenComponent + color.blueComponent) * 85)
+                if brightness > 192 { white += 1 }
+                if brightness < 63 { black += 1 }
+                if x == rep.pixelsWide / 2 && y == rep.pixelsHigh / 2 { center = brightness }
+            }
+        }
+        print("Fixture cached marker \(rep.pixelsWide)x\(rep.pixelsHigh) center=\(center) white=\(white) black=\(black) other=\(rep.pixelsWide * rep.pixelsHigh - white - black)")
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -46,7 +84,7 @@ final class Fixture {
         if tick == 0 && frames != lastFrames {
             windows.forEach { $0.orderOut(nil) }
             windows = screens.map { screen in
-                let window = NSWindow(contentRect: screen.frame, styleMask: [.borderless],
+                let window = BoardWindow(contentRect: screen.frame, styleMask: [.borderless],
                                       backing: .buffered, defer: false)
                 window.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
                 window.isOpaque = true
@@ -65,7 +103,7 @@ final class Fixture {
             }
         }
         guard !windows.isEmpty, FileManager.default.fileExists(atPath: "scroll") else { return }
-        if tick >= 56 { return }
+        if tick >= 68 { return }
         tick += 1
         if tick <= 32 {
             for board in boards {
@@ -80,10 +118,13 @@ final class Fixture {
             }
             try! Data().write(to: URL(fileURLWithPath: "idle"))
             // No further invalidation. A lost final paint stays lost.
+        } else if tick == 68 {
+            boards.forEach { $0.diagnose() }
         }
     }
 }
 
+setvbuf(stdout, nil, _IONBF, 0)
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let fixture = Fixture()

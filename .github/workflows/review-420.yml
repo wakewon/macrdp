@@ -150,25 +150,48 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
-          persist-credentials: false
-          sparse-checkout: verification/live
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-        with:
           ref: ${{ needs.target.outputs.ref }}
           persist-credentials: false
-          path: candidate
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+          path: checks
+          sparse-checkout: verification/live
       - uses: actions-rust-lang/setup-rust-toolchain@46268bd060767258de96ed93c1251119784f2ab6
         with:
           toolchain: '1.95.0'
           cache: false
       - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
         with:
-          workspaces: candidate
-          shared-key: live-420
-      - run: brew install freerdp pkgconf
-      - run: cargo build --locked --manifest-path candidate/Cargo.toml
+          shared-key: session-mobile-test-rust
+          save-if: false
+      - name: Trace the synthetic stroke at capture on diagnostic runs only
+        if: contains(needs.target.outputs.tasks, 'diagnose')
+        run: |
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          p = Path("src/capture.rs")
+          tag = "            // Drain all these strips before taking the next sample."
+          source = p.read_text()
+          assert source.count(tag) == 1
+          p.write_text(source.replace(tag, """
+                      let (cx, cy) = (usize::from(w)*17/32, usize::from(h)*9/20);
+                      let lit = |x:usize, y:usize| src[y*stride+x*4] > 192;
+                      let hits = rects.iter().filter(|r| (usize::from(r.x)..usize::from(r.x+r.w)).contains(&cx) && (usize::from(r.y)..usize::from(r.y+r.h)).contains(&cy)).count();
+                      let column = if h > 128 && w > 128 {
+                          ((cy-32)..(cy+32)).filter(|&y| lit(cx,y)).map(|y| y as isize-cy as isize).collect::<Vec<_>>()
+                      } else {vec![]};
+                      tracing::info!(center=lit(cx,cy), ?column, hits, n=rects.len(), "fixture before strip split");
+          """ + tag))
+          PYTHON
+      - name: Prepare FreeRDP and build the pinned server
+        run: |
+          brew install freerdp pkgconf &
+          deps=$!
+          cargo build --locked
+          wait "$deps"
       - name: Real FreeRDP client over loopback with capture on a disposable Mac
         if: runner.environment == 'github-hosted'
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: bash verification/live/run.sh "$PWD/candidate/target/debug/macrdp"
+        run: bash checks/verification/live/run.sh "$PWD/target/debug/macrdp"
