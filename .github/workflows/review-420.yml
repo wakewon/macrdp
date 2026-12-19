@@ -184,6 +184,26 @@ jobs:
                       tracing::info!(center=lit(cx,cy), ?column, hits, n=rects.len(), "fixture before strip split");
           """ + tag))
           PYTHON
+      - name: Experiment with a single stream configuration update after an idle edge
+        if: contains(needs.target.outputs.tasks, 'refresh')
+        run: |
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          p = Path('src/capture.rs')
+          s=p.read_text().replace("    struct LegacyBitmap {","    struct LegacyBitmap {\n        quiet: Option<Instant>,")
+          s=s.replace("            // Drain all these strips before taking the next sample.", """
+                      if !rects.is_empty() {self.quiet = Some(Instant::now());}
+                      // Drain all these strips before taking the next sample.""")
+          s=s.replace("                // While a flush burst OR a debounced resize is pending, don't", """
+                          if self.legacy.quiet.is_some_and(|last| last.elapsed() > Duration::from_millis(1300)) {
+                              self.legacy.quiet = None;
+                              self.lost_damage = LostDamage::Full;
+                              let result = self.stream.stream.update_configuration(&self.stream_config);
+                              tracing::info!(?result,"experimental stream configuration refresh");
+                          }
+                          // While a flush burst OR a debounced resize is pending, don't""")
+          p.write_text(s)
+          PYTHON
       - name: Prepare FreeRDP and build the pinned server
         run: |
           brew install freerdp pkgconf &
@@ -194,6 +214,8 @@ jobs:
         if: runner.environment == 'github-hosted'
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          OBSERVE_CAPTURE: ${{ contains(needs.target.outputs.tasks, 'observe') }}
+          MIRROR_ONLY: ${{ contains(needs.target.outputs.tasks, 'mirrors') }}
           FAST_CAPTURE: ${{ contains(needs.target.outputs.tasks, 'fps60') }}
           PACED_CASES: ${{ contains(needs.target.outputs.tasks, 'paced') }}
         run: bash checks/verification/live/run.sh "$PWD/target/debug/macrdp"

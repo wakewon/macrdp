@@ -134,7 +134,8 @@ def test(kind, port):
         log = (path / "macrdp.log").read_text(errors="replace")
         if "video codec: legacy bitmap path" not in log:
             raise RuntimeError("server did not confirm the legacy bitmap path")
-        if ("SCK scales the capture" in log) != kind.startswith("scaled"):
+        scaled = "SCK scales the capture" in log or "configured size != native points or backing" in log
+        if scaled != kind.startswith("scaled"):
             raise RuntimeError("unexpected scaling mode")
     finally:
         for log in path.glob("macrdp.log*"):
@@ -143,6 +144,8 @@ def test(kind, port):
 
 failed = []
 cases = ("scaled", "native", "virtual", "virtual-ios-1x", "scaled-large")
+if os.environ.get("MIRROR_ONLY") == "true":
+    cases = ("scaled", "native", "scaled-large")
 if os.environ.get("PACED_CASES") == "true":
     cases = ("scaled-paced", "virtual-ios-1x-paced")
 for offset, kind in enumerate(cases):
