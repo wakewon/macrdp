@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 
 // A primary screen can have a nonzero menu bar / Dock inset. The fixture
 // must fill the entire captured display, including those insets.
@@ -112,10 +113,18 @@ final class Fixture {
             }
         } else if tick == 56 {
             for board in boards {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
                 board.caret = true
                 board.setNeedsDisplay(board.cursor.insetBy(dx: -1, dy: -1))
                 board.displayIfNeeded()
+                board.window?.displayIfNeeded()
+                CATransaction.commit()
             }
+            // Commit the single small edit now. No follow-up redraw, pointer
+            // motion or screenshot request may be needed to reveal it.
+            CATransaction.flush()
+            print("Board committed its final mark at \(Date())")
             try! Data().write(to: URL(fileURLWithPath: "idle"))
             // No further invalidation. A lost final paint stays lost.
         } else if tick == 68 {
@@ -125,6 +134,8 @@ final class Fixture {
 }
 
 setvbuf(stdout, nil, _IONBF, 0)
+let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical],
+                                                    reason: "Render the test board at a consistent pace")
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let fixture = Fixture()

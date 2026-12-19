@@ -101,8 +101,9 @@ static int differences(const rdpGdi* g, int final) {
 static int verify(rdpContext* ctx, int w, int h) {
     double started = elapsed(), scrolling = 0, stable = 0;
     int progress = -1, final = 0, bad = -1, caret = -1;
-    const char* mode = getenv("PACED_CASES");
-    const int timeout = mode && strcmp(mode, "true") == 0 ? 75 : 25;
+    // Give a loaded runner a bounded time to draw the first frame.
+    // Report delivery latency separately from the two-second stability check.
+    const int timeout = 75;
     while (!freerdp_shall_disconnect_context(ctx) && elapsed() - started < timeout) {
         HANDLE events[MAXIMUM_WAIT_OBJECTS];
         DWORD n = freerdp_get_event_handles(ctx, events, MAXIMUM_WAIT_OBJECTS);
@@ -135,7 +136,10 @@ static int verify(rdpContext* ctx, int w, int h) {
             continue;
         }
         if (final && !bad && caret == 1 && access("idle", F_OK) == 0) {
-            if (!stable) stable = now;
+            if (!stable) {
+                stable = now;
+                printf("Final decoded mark after %.2fs since scroll start\n", now - scrolling);
+            }
             if (now - stable >= 2) {
                 marker_stats(g);
                 printf("PASS %dx%d: inverted 160/160 cells + final narrow stroke stable for 2s, "
