@@ -2408,6 +2408,10 @@ fn spawn_primary_overlay_watcher(
                     }
                 }
                 if let Some(parked) = retained {
+                    #[cfg(target_os = "macos")]
+                    if connected {
+                        main_display::recover_cursor(Some(parked.id()));
+                    }
                     if connected && restore {
                         restore_gather_windows(physical);
                     }
