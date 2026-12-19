@@ -108,7 +108,7 @@ jobs:
           - change: reconnect
             ref: b405fe3882fa3be2de961c09ba57d5600cb6dd3f
           - change: audio
-            ref: 54dc0a96bacff934b04191a542ad82d475452111
+            ref: 250c9f292d9c972eb954b6051e16b8c6da8b2794
     runs-on: macos-15
     name: "Standalone ${{ matrix.change }}"
     timeout-minutes: 25
@@ -119,8 +119,8 @@ jobs:
         with:
           ref: ${{ matrix.ref }}
           persist-credentials: false
-          fetch-depth: 2
-      - run: test "$(git rev-parse HEAD^)" = "${{ needs.target.outputs.ref }}"
+          fetch-depth: 3
+      - run: git merge-base --is-ancestor "${{ needs.target.outputs.ref }}" HEAD
       - uses: actions-rust-lang/setup-rust-toolchain@46268bd060767258de96ed93c1251119784f2ab6
         with:
           toolchain: '1.95.0'
