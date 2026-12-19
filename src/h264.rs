@@ -9008,7 +9008,14 @@ mod tests {
         assert!(!gfx.egfx_declined());
         assert!(!gfx.progressive_active());
         assert!(!gfx.progressive_repaint_pending(true));
-        assert!(gfx.ctx.lock().unwrap().as_ref().unwrap().client_supports_avc);
+        assert!(
+            gfx.ctx
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .client_supports_avc
+        );
     }
 
     #[test]
