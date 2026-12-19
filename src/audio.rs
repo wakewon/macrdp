@@ -366,14 +366,14 @@ async fn audio_filter(
         let target = target_display_id
             .map(|t| t.id().context("virtual audio session ended"))
             .transpose()?;
-        if let Some(display) = audio_display(&displays, target, |d| d.display_id()) {
+        if let Some(selected) = audio_display(&displays, target, |d| d.display_id()) {
             tracing::debug!(
-                bound_display_id = display.display_id(),
+                bound_display_id = selected.display_id(),
                 requested = ?target,
                 "audio: SCStream content filter bound to display"
             );
             return Ok(SCContentFilter::create()
-                .with_display(display)
+                .with_display(selected)
                 .with_excluding_windows(&[])
                 .build());
         }
