@@ -26,7 +26,7 @@ case $probe in
 esac
 
 python3 - "$bin" "$work" <<'PY'
-import contextlib, os, pathlib, socket, subprocess, sys, time
+import contextlib, os, pathlib, socket, subprocess, sys, threading, time
 
 binary, root = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 
@@ -51,6 +51,47 @@ def wait_for(proc, predicate):
             return
         time.sleep(.125)
     raise TimeoutError(f"{proc.args[0]} did not become ready")
+
+@contextlib.contextmanager
+def client_port(port, paced):
+    # Throttle just this synthetic session. No changes to host networking,
+    # no TLS termination, no content inspection and no external connections.
+    if not paced:
+        yield port
+        return
+    bytes_per_second = 500_000
+    sent = 0
+    def relay(source, dest, limit):
+        nonlocal sent
+        try:
+            while data := source.recv(4096):
+                if limit:
+                    time.sleep(len(data) / bytes_per_second)
+                dest.sendall(data)
+                if limit:
+                    sent += len(data)
+        except OSError:
+            pass  # The client closes the socket once it sees a stable frame.
+        finally:
+            with contextlib.suppress(OSError):
+                dest.shutdown(socket.SHUT_WR)
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        listener.settimeout(10)
+        def serve():
+            connection, _ = listener.accept()
+            with connection, socket.create_connection(("127.0.0.1", port)) as upstream:
+                uploads = threading.Thread(target=relay, args=(connection, upstream, False), daemon=True)
+                uploads.start()
+                relay(upstream, connection, True)
+        worker = threading.Thread(target=serve, daemon=True)
+        worker.start()
+        yield listener.getsockname()[1]
+        worker.join(timeout=2)
+        print(f"4 Mbit/s downstream ceiling, {sent} encrypted bytes delivered", flush=True)
+        if sent == 0:
+            raise RuntimeError("the paced session received no traffic")
 
 def test(kind, port):
     path = root / kind
@@ -79,8 +120,9 @@ def test(kind, port):
                         sock.settimeout(.25)
                         return sock.connect_ex(("127.0.0.1", port)) == 0
                 wait_for(server, listening)
-                subprocess.run([root / "client", str(port), str(width), str(height)],
-                               cwd=path, timeout=40, check=True)
+                with client_port(port, kind.endswith("-paced")) as client:
+                    subprocess.run([root / "client", str(client), str(width), str(height)],
+                                   cwd=path, timeout=90, check=True)
                 if board.poll() is not None or not (path / "idle").exists():
                     raise RuntimeError("fixture did not reach the static final frame")
         log = (path / "macrdp.log").read_text(errors="replace")
@@ -94,7 +136,10 @@ def test(kind, port):
         print("::endgroup::", flush=True)
 
 failed = []
-for offset, kind in enumerate(("scaled", "native", "virtual", "virtual-ios-1x", "scaled-large")):
+cases = ("scaled", "native", "virtual", "virtual-ios-1x", "scaled-large")
+if os.environ.get("PACED_CASES") == "true":
+    cases = ("scaled-paced", "virtual-ios-1x-paced")
+for offset, kind in enumerate(cases):
     try:
         test(kind, 3395 + offset)
     except Exception as exc:

@@ -7,6 +7,7 @@
 #include <winpr/synch.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -100,7 +101,9 @@ static int differences(const rdpGdi* g, int final) {
 static int verify(rdpContext* ctx, int w, int h) {
     double started = elapsed(), scrolling = 0, stable = 0;
     int progress = -1, final = 0, bad = -1, caret = -1;
-    while (!freerdp_shall_disconnect_context(ctx) && elapsed() - started < 25) {
+    const char* mode = getenv("PACED_CASES");
+    const int timeout = mode && strcmp(mode, "true") == 0 ? 75 : 25;
+    while (!freerdp_shall_disconnect_context(ctx) && elapsed() - started < timeout) {
         HANDLE events[MAXIMUM_WAIT_OBJECTS];
         DWORD n = freerdp_get_event_handles(ctx, events, MAXIMUM_WAIT_OBJECTS);
         if (!n || WaitForMultipleObjects(n, events, FALSE, 75) == WAIT_FAILED)

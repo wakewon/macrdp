@@ -194,6 +194,7 @@ jobs:
         if: runner.environment == 'github-hosted'
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          PACED_CASES: ${{ contains(needs.target.outputs.tasks, 'paced') }}
         run: bash checks/verification/live/run.sh "$PWD/target/debug/macrdp"
   geometry:
     needs: target
