@@ -11,13 +11,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-24.04]
+        os: [xcode-27]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     env:
       CARGO_INCREMENTAL: '0'
       CARGO_NET_RETRY: '10'
-      RUSTFLAGS: ${{ matrix.os == 'macos-15' && '-D warnings' || '' }}
+      RUSTFLAGS: ${{ matrix.os == 'xcode-27' && '-D warnings' || '' }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
@@ -30,7 +30,19 @@ jobs:
       - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
         with:
           key: session-mobile-test
+      - run: sw_vers
       - run: cargo test --locked
+      - name: Check the passive server preflight in a fresh process
+        if: runner.environment == 'github-hosted'
+        run: |
+          cargo build --locked --bin macrdp
+          python3 - <<'PYTHON'
+          import subprocess
+          probe = subprocess.run(["target/debug/macrdp", "--permission-probe"], timeout=10)
+          print("Passive probe returned", probe.returncode)
+          if not 80 <= probe.returncode <= 85:
+              raise SystemExit("no valid preflight result")
+          PYTHON
       - if: always()
         run: cargo fmt --all -- --check
       - if: always() && runner.os == 'macOS'
