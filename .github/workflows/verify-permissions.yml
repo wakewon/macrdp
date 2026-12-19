@@ -54,12 +54,13 @@ jobs:
       - name: Render guide and settings with sample data on a hosted runner
         if: always() && runner.environment == 'github-hosted'
         run: |
-          swift build --package-path gui -c release --product macrdptray
-          resources="$(swift build --package-path gui -c release --show-bin-path)/../macrdp.app/Contents/Resources"
+          export APP_DIR="$RUNNER_TEMP/guide"
+          bash gui/make-tray-app.sh
+          resources="$APP_DIR/macrdp.app/Contents/Resources"
           mkdir -p "$resources"
           cp packaging/icon.png "$resources/macrdp-icon.png"
-          gui/.build/release/macrdptray --render-setup previews
-          gui/.build/release/macrdptray --render-screenshots previews
+          "$APP_DIR/macrdpController.app/Contents/MacOS/macrdptray" --render-setup previews
+          "$APP_DIR/macrdpController.app/Contents/MacOS/macrdptray" --render-screenshots previews
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
