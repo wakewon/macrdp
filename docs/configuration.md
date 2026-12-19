@@ -129,12 +129,15 @@ packaging side, see [../packaging/README.md](../packaging/README.md).
 --fps N                   Frame rate cap (default 60, or 15 with --no-h264
                           — see [video.md](video.md) for why H.264 wants the higher rate)
 --no-h264                 Send legacy bitmaps only (ENABLE_H264=0). By default
-                          macrdp offers H.264 over EGFX. Optional RemoteFX Progressive
+                          macrdp offers H.264 over EGFX. RemoteFX Progressive
                           serves clients disabling AVC on EGFX 10.4–10.7.
                           Progressive requires MULTI_MONITOR, CAPTURE_NV12 and
-                          UDP_MIGRATE_EGFX all off. To opt in,
-                          set ENABLE_PROGRESSIVE=1 in config.env or export
-                          MACRDP_ENABLE_PROGRESSIVE=1 for the CLI.
+                          UDP_MIGRATE_EGFX all off. The daily build uses the first
+                          valid value below, defaulting to on if none is set.
+                            1. ENABLE_PROGRESSIVE in config.env
+                            2. DISABLE_PROGRESSIVE in config.env (inverted)
+                            3. MACRDP_ENABLE_PROGRESSIVE in the environment
+                            4. MACRDP_DISABLE_PROGRESSIVE in the environment (inverted)
                           --enable-h264 is still accepted and does nothing.
                           See [video.md](video.md) for the negotiation logs.
 --bitrate N               H.264 target in Mbps (default 6), or a ceiling with
@@ -495,8 +498,8 @@ Both restore the original layout when the last client disconnects, and both auto
 # Higher frame rate, custom cert dir.
 ./macrdp --fps 30 --cert-dir ~/.macrdp-certs
 
-# Opt into Progressive on clients that disable AVC.
-MACRDP_ENABLE_PROGRESSIVE=1 ./macrdp
+# Disable Progressive for clients without AVC while retaining H.264 for others.
+MACRDP_ENABLE_PROGRESSIVE=0 ./macrdp
 
 # Force legacy bitmaps for all clients when troubleshooting EGFX.
 ./macrdp --no-h264

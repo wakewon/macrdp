@@ -5068,7 +5068,7 @@ impl GraphicsPipelineHandler for GfxHandler {
             return true;
         };
         // The AVC-only path accepts a positive signal in any advertised
-        // set. Only opt-in sessions choose between codecs using the
+        // set. Only Progressive-eligible sessions choose codecs using the
         // negotiated set. V10.1 carries no AVC flag of its own.
         if ctx.progressive_allowed && !matches!(negotiated, CapabilitySet::V10_1) {
             ctx.client_supports_avc &= caps_indicate_avc(std::slice::from_ref(negotiated));
@@ -8974,7 +8974,7 @@ mod tests {
     }
 
     #[test]
-    fn progressive_requires_explicit_opt_in() {
+    fn disabled_progressive_declines_a_non_avc_client() {
         let gfx = gfx_with_context();
         let mut handler = GfxHandler {
             ctx: gfx.ctx.clone(),

@@ -170,8 +170,8 @@ src/h264.rs       EGFX video pipeline (default on, off with --no-h264).
                   upstream's GraphicsPipelineServer: per SCK frame, encode →
                   non-blocking drain → AVC420 (Annex-B framing) → DRDYNVC →
                   ServerEvent::Egfx. Uses upstream's auto-allocated surface id
-                  (see the mstsc reconnect-blank quirk note below). Can opt into
-                  Progressive for compatible clients that disable AVC.
+                  (see the mstsc reconnect-blank quirk note below). Uses
+                  Progressive by default for compatible clients that disable AVC.
                   Declines EGFX if neither codec can be used.
   h264/progressive_output.rs  Pace one pending BGRA capture per surface.
                   Keep the last queued picture as the comparison baseline.

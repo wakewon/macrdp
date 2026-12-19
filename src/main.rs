@@ -521,11 +521,16 @@ struct Args {
     network_autodetect_compat: bool,
 
     /// Use legacy bitmap updates only. EGFX normally uses VideoToolbox
-    /// AVC420. Set ENABLE_PROGRESSIVE=1 to opt into RemoteFX Progressive
-    /// for eligible clients without AVC. ENABLE_H264=0 disables both.
+    /// AVC420, or RemoteFX Progressive for eligible clients without AVC.
+    /// ENABLE_PROGRESSIVE=0 disables only Progressive. ENABLE_H264=0 disables both.
     /// macOS-only.
     #[arg(long = "no-h264", action = clap::ArgAction::SetFalse)]
     enable_h264: bool,
+
+    // Store the file preference separately from the environment. A legacy
+    // config override must also beat a newer variable inherited by launchd.
+    #[arg(skip)]
+    progressive: Option<bool>,
 
     /// No-op: H.264 is on by default. Accepted so existing command lines keep
     /// working; --no-h264 turns H.264 off.
@@ -980,6 +985,35 @@ struct Args {
     /// interface entitlement (packaging/make-app.sh PROVISION_PROFILE=...). macOS-only.
     #[arg(long = "usb-spike")]
     usb_spike: bool,
+}
+
+impl Args {
+    // The daily build defaults to Progressive for eligible sessions. The
+    // explicit ENABLE spelling wins over DISABLE within a single source.
+    fn progressive_blocker(
+        &self,
+        env_enable: Option<bool>,
+        env_disable: Option<bool>,
+        migrate_egfx: bool,
+    ) -> Option<&'static str> {
+        let enabled = self
+            .progressive
+            .or(env_enable)
+            .unwrap_or(env_disable != Some(true));
+        if !enabled {
+            Some("disabled by configuration")
+        } else if !self.enable_h264 {
+            Some("EGFX is off")
+        } else if self.multi_monitor {
+            Some("multiple monitors")
+        } else if self.capture_nv12 {
+            Some("NV12 capture")
+        } else if migrate_egfx {
+            Some("UDP video migration is enabled")
+        } else {
+            None
+        }
+    }
 }
 
 /// Keep the host reachable. A headless session owns its display assertion
@@ -2680,16 +2714,17 @@ fn args_from_config_with_notes(path: &Path) -> Result<(Args, Vec<String>)> {
     // An on/off key: 1/true/yes/on or 0/false/no/off (any case). Empty means
     // not set; anything else is warned about and also means not set. Before
     // 0.19.3 only `1` was on, so `ENABLE_H264=true` turned H.264 off.
-    let on = |key: &str, default: bool| match cfg.get(key).map(|v| v.trim()) {
-        None | Some("") => default,
-        Some(v) => config_bool::parse(v).unwrap_or_else(|| {
+    let optional_on = |key: &str| match cfg.get(key).map(|v| v.trim()) {
+        None | Some("") => None,
+        Some(v) => config_bool::parse(v).or_else(|| {
             note(format!(
                 "config.env key {key}={v} is neither on nor off (use 1/0, true/false, \
                  yes/no or on/off); using the default"
             ));
-            default
+            None
         }),
     };
+    let on = |key: &str, default: bool| optional_on(key).unwrap_or(default);
     let get =
         |key: &str, default: &str| cfg.get(key).cloned().unwrap_or_else(|| default.to_string());
 
@@ -3007,7 +3042,6 @@ fn args_from_config_with_notes(path: &Path) -> Result<(Args, Vec<String>)> {
             "MACRDP_BLANK_RECOVERY_MAX_CONSECUTIVE_DROPS",
         ),
         ("AUTO_RECONNECT", "MACRDP_AUTO_RECONNECT"),
-        ("ENABLE_PROGRESSIVE", "MACRDP_ENABLE_PROGRESSIVE"),
         // USB-redirection read-ahead tunables (--enable-usb-redirection). These
         // are env-only, read via getenv() in usb_spike.m; bridging them lets the
         // webcam knobs be set from config.env instead of the plist's
@@ -3099,14 +3133,17 @@ fn args_from_config_with_notes(path: &Path) -> Result<(Args, Vec<String>)> {
         argv.push(scale.to_string());
     }
 
+    let progressive = optional_on("ENABLE_PROGRESSIVE")
+        .or(optional_on("DISABLE_PROGRESSIVE").map(|disabled| !disabled));
     let mut notes = cfg.notes(CONFIG_KEYS, DEPRECATED_CONFIG_KEYS);
     notes.extend(deprecated_flag_notes(&argv, DEPRECATED_FLAGS));
     notes.extend(value_notes.into_inner());
 
     // Re-parse through clap so every value is validated exactly as a CLI arg
     // would be (SocketAddr, numeric ranges, mutually-exclusive checks).
-    let args = Args::try_parse_from(&argv)
+    let mut args = Args::try_parse_from(&argv)
         .with_context(|| format!("config file {} produced invalid settings", path.display()))?;
+    args.progressive = progressive;
     Ok((args, notes))
 }
 
@@ -3119,7 +3156,6 @@ const BRIDGED_ON_OFF_KEYS: &[&str] = &[
     "CAMERA_DUMP",
     "CONN_GUARD",
     "DETACH_RESTART_ON_STUCK",
-    "ENABLE_PROGRESSIVE",
     "GUARD_EXEMPT_LOOPBACK",
     "HEALTH_CHECK",
     "MACRDP_AUDIT_JSON",
@@ -3168,6 +3204,7 @@ const CONFIG_KEYS: &[&str] = &[
     "CONN_GUARD",
     "CURSOR_SCALE",
     "DETACH_RESTART_ON_STUCK",
+    "DISABLE_PROGRESSIVE",
     "ENABLE_AAC",
     "ENABLE_CAMERA_REDIRECTION",
     "ENABLE_DRIVE_REDIRECTION",
@@ -4051,6 +4088,21 @@ async fn async_main() -> Result<()> {
     // 0 = unknown.
     let link_rtt_ms = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
 
+    // Keep codec selection and the listener on the same transport policy.
+    // The fork can name EGFX in Soft-Sync before capabilities arrive and
+    // still sends tunnel replies via UDP after a watchdog fallback to TCP.
+    let env_migrate = multitransport::env_truthy("MACRDP_UDP_MIGRATE_EGFX");
+    let migrate_egfx = args.udp_migrate_egfx || env_migrate;
+    let env_bool = |key| std::env::var(key).ok().and_then(|v| config_bool::parse(&v));
+    let progressive_blocker = args.progressive_blocker(
+        env_bool("MACRDP_ENABLE_PROGRESSIVE"),
+        env_bool("MACRDP_DISABLE_PROGRESSIVE"),
+        migrate_egfx,
+    );
+    if let Some(reason) = progressive_blocker {
+        info!(reason, "RemoteFX Progressive unavailable");
+    }
+
     // EGFX/H.264 video pipeline (macOS-only; on unless --no-h264). One
     // clone drives the builder's GfxServerFactory (protocol side); another
     // rides on CaptureDisplay, where the capture loop feeds it BGRA frames.
@@ -4075,15 +4127,7 @@ async fn async_main() -> Result<()> {
         )
         .with_session_layout(session_layout.clone())
         .with_lossless_text(lossless_text)
-        // One BGRA capture, one reliable graphics stream. Never confirm a
-        // codec on a capture path that cannot supply it.
-        .with_progressive(
-            config_bool::env("MACRDP_ENABLE_PROGRESSIVE", false)
-                && !args.multi_monitor
-                && !args.capture_nv12
-                && !args.udp_migrate_egfx
-                && !multitransport::env_truthy("MACRDP_UDP_MIGRATE_EGFX"),
-        )
+        .with_progressive(progressive_blocker.is_none())
     });
 
     // On-change keyframes are off by default; --keyframe-on-change opts in.
@@ -4512,11 +4556,6 @@ async fn async_main() -> Result<()> {
         .await
         {
             Ok(listener) => {
-                // EGFX migration is controlled by --udp-migrate-egfx; the legacy
-                // MACRDP_UDP_MIGRATE_EGFX env var still works as a fallback (the
-                // lossy-isolation test MACRDP_UDP_MIGRATE_EGFX_LOSSY relies on it).
-                let migrate_egfx =
-                    args.udp_migrate_egfx || multitransport::env_truthy("MACRDP_UDP_MIGRATE_EGFX");
                 info!(
                     addr = %args.bind,
                     migrate_egfx,
@@ -4880,6 +4919,10 @@ mod config_tests {
         assert!(!args.capture_primary);
         assert!(args.enable_udp_multitransport);
         assert!(args.udp_migrate_egfx);
+        assert_eq!(
+            args.progressive_blocker(Some(true), None, args.udp_migrate_egfx),
+            Some("UDP video migration is enabled")
+        );
         assert_eq!(args.max_client_size, Some((2560, 1440)));
         // USE_KEYCHAIN defaults on (matches the old wrapper).
         assert!(args.keychain);
@@ -4994,7 +5037,7 @@ mod config_tests {
     }
 
     /// `CONFIG_KEYS` is exactly the set of keys the loader reads (through
-    /// `cfg.get`, `on`, `get`, or the environment bridge table), so a new key
+    /// `get`, `on`, `optional_on`, or the environment bridge table), so a new key
     /// can't be reported as unknown and a removed one can't linger.
     #[test]
     fn config_keys_list_matches_the_loader() {
@@ -5015,7 +5058,7 @@ mod config_tests {
                     .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_'))
             .then(|| key.to_string())
         };
-        for opener in ["on(", "get("] {
+        for opener in ["on(", "optional_on(", "get("] {
             for (i, _) in loader.match_indices(opener) {
                 // Not the tail of a longer name (`target(`); `.get(` is fine.
                 let before = loader[..i].chars().last();
@@ -5479,13 +5522,57 @@ mod config_tests {
     }
 
     #[test]
-    fn invalid_progressive_setting_is_not_an_opt_in() {
-        let path = write_temp("progressive", "ENABLE_PROGRESSIVE=maybe\n");
-        let (_, notes) = args_from_config_with_notes(&path).unwrap();
+    fn invalid_progressive_setting_keeps_the_legacy_preference() {
+        let path = write_temp(
+            "progressive",
+            "ENABLE_PROGRESSIVE=maybe\nDISABLE_PROGRESSIVE=1\n",
+        );
+        let (args, notes) = args_from_config_with_notes(&path).unwrap();
         fs::remove_file(&path).ok();
+        assert_eq!(args.progressive, Some(false));
         assert_eq!(notes.len(), 1, "{notes:?}");
         assert!(notes[0].contains("ENABLE_PROGRESSIVE=maybe"), "{notes:?}");
         assert!(notes[0].contains("neither on nor off"), "{notes:?}");
+    }
+
+    #[test]
+    fn daily_progressive_prefers_the_file_then_the_environment() {
+        for (body, expected) in [
+            ("", None),
+            ("DISABLE_PROGRESSIVE=1\n", Some(false)),
+            ("DISABLE_PROGRESSIVE=off\n", Some(true)),
+            ("ENABLE_PROGRESSIVE=\nDISABLE_PROGRESSIVE=yes\n", Some(false)),
+            ("DISABLE_PROGRESSIVE=1\nENABLE_PROGRESSIVE=on\n", Some(true)),
+            ("ENABLE_PROGRESSIVE=0\nDISABLE_PROGRESSIVE=0\n", Some(false)),
+        ] {
+            let path = write_temp("progressive_keys", body);
+            let (args, notes) = args_from_config_with_notes(&path).unwrap();
+            fs::remove_file(&path).ok();
+            assert!(notes.is_empty(), "{body}: {notes:?}");
+            assert_eq!(args.progressive, expected, "{body}");
+            let active = |on, off| args.progressive_blocker(on, off, false).is_none();
+            assert_eq!(active(None, None), expected.unwrap_or(true));
+            assert_eq!(active(None, Some(true)), expected.unwrap_or(false));
+            assert_eq!(active(None, Some(false)), expected.unwrap_or(true));
+            assert_eq!(active(Some(true), Some(true)), expected.unwrap_or(true));
+            assert_eq!(active(Some(false), Some(false)), expected.unwrap_or(false));
+        }
+    }
+
+    #[test]
+    fn progressive_allows_a_udp_offer_but_excludes_video_migration() {
+        let mut args = Args::try_parse_from(["macrdp", "--enable-udp-multitransport"]).unwrap();
+        args.progressive = Some(true);
+        assert!(args.progressive_blocker(None, None, false).is_none());
+        assert!(args.progressive_blocker(None, None, true).is_some());
+        args.capture_nv12 = true;
+        assert!(args.progressive_blocker(None, None, false).is_some());
+        args.capture_nv12 = false;
+        args.multi_monitor = true;
+        assert!(args.progressive_blocker(None, None, false).is_some());
+        args.multi_monitor = false;
+        args.enable_h264 = false;
+        assert!(args.progressive_blocker(None, None, false).is_some());
     }
 
     #[test]

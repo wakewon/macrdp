@@ -164,8 +164,19 @@ final class SettingsModel: ObservableObject {
     }
 
     var progressiveBinding: Binding<Bool> {
-        Binding(get: { self.progressiveAllowed && self.bool("ENABLE_PROGRESSIVE") },
-                set: { if self.progressiveAllowed { self.setBool("ENABLE_PROGRESSIVE", $0) } })
+        Binding(get: {
+            self.progressiveAllowed &&
+                self.bool("ENABLE_PROGRESSIVE", default: !self.bool("DISABLE_PROGRESSIVE"))
+        }, set: { enabled in
+            guard self.progressiveAllowed else { return }
+            // Keep old daily configs readable by previous builds. If both
+            // keys exist, keep them in sync when the user edits this switch.
+            if self.draft["DISABLE_PROGRESSIVE"] != nil {
+                self.setBool("DISABLE_PROGRESSIVE", !enabled)
+                if self.draft["ENABLE_PROGRESSIVE"] == nil { return }
+            }
+            self.setBool("ENABLE_PROGRESSIVE", enabled)
+        })
     }
 
     // Implied settings are computed, so switching back restores the user's

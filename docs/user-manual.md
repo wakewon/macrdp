@@ -258,8 +258,9 @@ clients a normal one (see [Configuration](configuration.md)).
 
 - Leave **H.264 video** on. This enables EGFX. Turning it off forces legacy bitmaps for every client.
 - **RemoteFX Progressive for clients without H.264** sends compressed tiles over TCP for
-  compatible single-screen sessions. It is off by default. Turn it on to try reducing
-  bandwidth at the cost of potentially softer text. Leave *Move video onto UDP* off.
+  compatible single-screen sessions by default. It can reduce bandwidth at the cost
+  of softer text. You can leave *Offer UDP multitransport* on. Turning on *Move video
+  onto UDP* temporarily disables Progressive and preserves your saved preference.
 - **Bitrate** sets the H.264 target. With **Adaptive bitrate** on, this is the ceiling.
   macrdp reduces the bitrate under congestion and raises it as the network recovers. Progressive uses this value
   to space out updates and can exceed it during large redraws. Legacy bitmaps ignore it.

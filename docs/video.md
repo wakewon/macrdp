@@ -40,7 +40,9 @@ Leave **H.264 video** on (the default). This enables the EGFX graphics channel. 
 
 **Legacy bitmaps** cover clients without usable EGFX. Available options include RemoteFX, QOI, NSCodec and RDP bitmap compression. `BITRATE` does not limit legacy traffic.
 
-**Compatibility.** Progressive is off by default. Enable it in **Media**, set `ENABLE_PROGRESSIVE=1` in `config.env` or export `MACRDP_ENABLE_PROGRESSIVE=1` for the CLI. To force legacy bitmaps for every client, use `--no-h264` (`ENABLE_H264=0`). Apply configuration changes when it is safe to restart the server and reconnect.
+**Compatibility.** This daily build enables Progressive by default for eligible sessions. You can leave **Offer UDP multitransport** on. Keep **Move video onto UDP** off to use Progressive. If video migration is enabled, the server logs why Progressive is unavailable and keeps the saved preference for later.
+
+To disable only Progressive, turn it off in **Media**, set `ENABLE_PROGRESSIVE=0` in `config.env` or export `MACRDP_ENABLE_PROGRESSIVE=0` for the CLI. Older `DISABLE_PROGRESSIVE=1` and `MACRDP_DISABLE_PROGRESSIVE=1` settings still work. A valid file value takes precedence over the environment. Within either source, the positive key wins. To force legacy bitmaps for every client, use `--no-h264` (`ENABLE_H264=0`). Apply changes when it is safe to restart the server and reconnect.
 
 ### Testing Progressive decoding
 
