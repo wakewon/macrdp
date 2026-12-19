@@ -244,7 +244,7 @@ final class SettingsModel: ObservableObject {
     }
 
     var disconnectLockEnabled: Bool {
-        bool("VIRTUAL_DISPLAY") && primaryMode != "none" && bool("LOCK_ON_DISCONNECT")
+        bool("VIRTUAL_DISPLAY") && primaryMode != "none" && bool("LOCK_ON_DISCONNECT", default: true)
     }
 
     var releaseAfterLock: Bool {

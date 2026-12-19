@@ -459,6 +459,10 @@ struct Args {
     #[arg(long)]
     lock_on_disconnect: bool,
 
+    /// Daily builds lock by default in hiding modes. Opt out on normal disconnect.
+    #[arg(long, conflicts_with = "lock_on_disconnect")]
+    no_lock_on_disconnect: bool,
+
     /// Disconnect the virtual display after a confirmed disconnect lock.
     /// Detach and Blank only. Config: RELEASE_DISPLAY_AFTER_LOCK=1.
     #[arg(long)]
@@ -1746,6 +1750,11 @@ fn make_tls_acceptor(
 }
 
 impl Args {
+    fn disconnect_lock_enabled(&self) -> bool {
+        (self.detach_primary || self.capture_primary || self.shield_primary)
+            && !self.no_lock_on_disconnect
+    }
+
     /// Detach forces gathering on connect only.
     fn follow_windows(&self) -> bool {
         self.virtual_display && (self.detach_primary || self.restore_windows_on_disconnect)
@@ -2754,6 +2763,8 @@ fn args_from_config_with_notes(path: &Path) -> Result<(Args, Vec<String>)> {
     }
     if on("LOCK_ON_DISCONNECT", false) {
         argv.push("--lock-on-disconnect".into());
+    } else if !on("LOCK_ON_DISCONNECT", true) {
+        argv.push("--no-lock-on-disconnect".into());
     }
     if on("RELEASE_DISPLAY_AFTER_LOCK", false) {
         argv.push("--release-display-after-lock".into());
@@ -3595,7 +3606,8 @@ async fn async_main() -> Result<()> {
         );
     }
     let headless = args.detach_primary || args.capture_primary || args.shield_primary;
-    let lock_activity = (headless && args.lock_on_disconnect)
+    let lock_activity = args
+        .disconnect_lock_enabled()
         .then(|| Arc::new(lock_activity::ConnectionActivity::default()));
     if args.release_display_after_lock && lock_activity.is_none() {
         warn!("ignoring --release-display-after-lock without a hiding mode and disconnect lock");
@@ -5117,19 +5129,39 @@ mod config_tests {
     }
 
     #[test]
-    fn release_after_lock_never_enables_locking_implicitly() {
+    fn daily_lock_defaults_only_apply_to_hiding_modes() {
+        for (mode, setting, lock) in [
+            ("none", "", false),
+            ("detach", "", true),
+            ("shield", "false", false),
+            ("capture", "off", false),
+            ("capture", "yes", true),
+            ("detach", "0", false),
+        ] {
+            let body = format!("VIRTUAL_DISPLAY=1\nPRIMARY_MODE={mode}\nLOCK_ON_DISCONNECT={setting}");
+            let path = write_temp("daily_disconnect", &body);
+            let args = args_from_config(&path).unwrap();
+            fs::remove_file(&path).ok();
+            assert_eq!(args.disconnect_lock_enabled(), lock);
+            assert!(!args.release_display_after_lock);
+        }
+    }
+
+    #[test]
+    fn release_after_lock_never_overrides_a_disabled_lock() {
         for (setting, release) in [
             ("", false),
             ("RELEASE_DISPLAY_AFTER_LOCK=yes", true),
             ("RELEASE_DISPLAY_AFTER_LOCK=0", false),
             ("RELEASE_DISPLAY_AFTER_LOCK=invalid", false),
         ] {
-            let body = format!("VIRTUAL_DISPLAY=1\nPRIMARY_MODE=detach\n{setting}\n");
+            let body =
+                format!("VIRTUAL_DISPLAY=1\nPRIMARY_MODE=detach\nLOCK_ON_DISCONNECT=no\n{setting}\n");
             let path = write_temp("release_after_lock", &body);
             let args = args_from_config(&path).unwrap();
             fs::remove_file(&path).ok();
             assert_eq!(args.release_display_after_lock, release);
-            assert!(!args.lock_on_disconnect);
+            assert!(!args.disconnect_lock_enabled());
         }
     }
 

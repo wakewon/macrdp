@@ -424,7 +424,7 @@ private struct DisplayTab: View {
                     Text(L("Needs one of the Detach/Blank modes above."))
                         .font(.caption).foregroundColor(.secondary)
                 } else {
-                    Toggle(isOn: model.boolBinding("LOCK_ON_DISCONNECT")) {
+                    Toggle(isOn: model.boolBinding("LOCK_ON_DISCONNECT", default: true)) {
                         Text(L("Automatically lock the Mac on disconnect"))
                         if model.disconnectLockEnabled {
                             Text(L("Locks after about 25 seconds by default. If locking fails, the virtual display stays connected."))

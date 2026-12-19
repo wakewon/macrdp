@@ -35,10 +35,10 @@ final class DisplayPolicyTests: XCTestCase {
     func testDetachSettingsSurviveNormalization() {
         let settings = SettingsModel(controller: controller, sample: ["VIRTUAL_DISPLAY": "1", "PRIMARY_MODE": "none"])
         settings.setPrimaryMode("detach")
-        XCTAssertFalse(settings.bool("LOCK_ON_DISCONNECT"))
+        XCTAssertTrue(settings.disconnectLockEnabled)
         settings.setBool("AUTO_UNLOCK", true)
         settings.setResolution("1280x720")
-        XCTAssertFalse(settings.bool("LOCK_ON_DISCONNECT"))
+        XCTAssertTrue(settings.disconnectLockEnabled)
         XCTAssertTrue(settings.bool("AUTO_UNLOCK"))
     }
 
@@ -46,6 +46,7 @@ final class DisplayPolicyTests: XCTestCase {
         let settings = SettingsModel(controller: controller, sample: ["VIRTUAL_DISPLAY": "1"])
         for mode in ["detach", "shield", "capture"] {
             settings.setPrimaryMode(mode)
+            settings.setBool("LOCK_ON_DISCONNECT", false)
             XCTAssertFalse(settings.disconnectLockEnabled)
             settings.releaseAfterLockBinding.wrappedValue = true
             XCTAssertFalse(settings.releaseAfterLockBinding.wrappedValue)
@@ -80,10 +81,14 @@ final class DisplayPolicyTests: XCTestCase {
         XCTAssertFalse(settings.isDirty)
     }
 
-    func testRemoteDesktopPresetDoesNotEnableLockOrAutomaticRelease() {
+    func testDailyPresetLocksByDefaultAndRespectsOptOut() {
         let settings = SettingsModel(controller: controller, sample: [:])
         settings.applyRemoteDesktopPreset()
         XCTAssertTrue(settings.windowMoveRequired)
+        XCTAssertTrue(settings.disconnectLockEnabled)
+        XCTAssertFalse(settings.releaseAfterLock)
+        settings.setBool("LOCK_ON_DISCONNECT", false)
+        settings.applyRemoteDesktopPreset()
         XCTAssertFalse(settings.disconnectLockEnabled)
         XCTAssertFalse(settings.releaseAfterLock)
     }
