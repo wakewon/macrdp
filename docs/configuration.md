@@ -302,6 +302,8 @@ packaging side, see [../packaging/README.md](../packaging/README.md).
                           The Mac cannot lock during exclusive capture.
 --shield-primary          Cover panels with opaque windows. Still lockable.
 --lock-on-disconnect      Request a lock after the reconnection grace and delay.
+                          Enabled by default in hiding modes in the daily build.
+--no-lock-on-disconnect   Disable normal disconnect locking (LOCK_ON_DISCONNECT=0).
 --release-display-after-lock  Remove the display after confirming the lock.
 --auto-unlock             Allow password entry on an authenticated connection.
                           See Headless mode below for limits and warnings.

@@ -190,7 +190,7 @@ MACRDP_MODS_RESYNC_IDLE_MS=10000  # env-only: after this many ms with no input,
                           #   windows still requires this option. With locking on,
                           #   windows stay on a retained virtual display.
                           #   Config: RESTORE_WINDOWS_ON_DISCONNECT=1.
---lock-on-disconnect      # EXPERIMENTAL, off by default. Detach and Blank only.
+--lock-on-disconnect      # Daily default for Detach and Blank only.
                           #   Keep physical protection during a 2.5 s grace period
                           #   plus LOCK_ON_DISCONNECT_DELAY_MS (default 22500,
                           #   environment MACRDP_LOCK_ON_DISCONNECT_DELAY_MS).
@@ -201,7 +201,9 @@ MACRDP_MODS_RESYNC_IDLE_MS=10000  # env-only: after this many ms with no input,
                           #   the fallback starts the screen saver. macrdp warns
                           #   at startup if it cannot verify the setting.
                           #   Config: LOCK_ON_DISCONNECT=1.
---release-display-after-lock  # EXPERIMENTAL, off by default. Requires the above
+--no-lock-on-disconnect   # Allow local access after an ordinary disconnect.
+                          # Config: LOCK_ON_DISCONNECT=0.
+--release-display-after-lock  # EXPERIMENTAL, off by default. Requires the lock
                           #   disconnect lock. Remove the primary virtual display
                           #   after two consecutive locked readings. Otherwise
                           #   keep it for the next client. Forced server exit or

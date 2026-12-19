@@ -252,7 +252,9 @@ virtual display attached does not keep the desktop private.
 
 ![Detach with disconnect locking on and automatic display removal off](images/manual/settings-display-lock.png)
 
-In a Detach or Blank mode, you can choose each of these options separately.
+The daily build defaults to locking in Detach and Blank modes. An explicit setting
+in your existing configuration takes precedence. Automatic removal and automatic
+unlock both require opting in.
 
 - **Automatically lock the Mac on disconnect** waits about 25 seconds by default so you can
   reconnect. Set **Require password** to **Immediately** in System Settings → Lock Screen.

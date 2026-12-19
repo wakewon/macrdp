@@ -2794,10 +2794,10 @@ fn args_from_config_with_notes(path: &Path) -> Result<(Args, Vec<String>)> {
     if on("MAIN_DISPLAY_WHILE_CONNECTED", false) {
         argv.push("--main-display-while-connected".into());
     }
-    if on("LOCK_ON_DISCONNECT", false) {
-        argv.push("--lock-on-disconnect".into());
-    } else if !on("LOCK_ON_DISCONNECT", true) {
-        argv.push("--no-lock-on-disconnect".into());
+    match optional_on("LOCK_ON_DISCONNECT") {
+        Some(true) => argv.push("--lock-on-disconnect".into()),
+        Some(false) => argv.push("--no-lock-on-disconnect".into()),
+        None => {}
     }
     if on("RELEASE_DISPLAY_AFTER_LOCK", false) {
         argv.push("--release-display-after-lock".into());
@@ -5179,7 +5179,8 @@ mod config_tests {
             ("capture", "yes", true),
             ("detach", "0", false),
         ] {
-            let body = format!("VIRTUAL_DISPLAY=1\nPRIMARY_MODE={mode}\nLOCK_ON_DISCONNECT={setting}");
+            let body =
+                format!("VIRTUAL_DISPLAY=1\nPRIMARY_MODE={mode}\nLOCK_ON_DISCONNECT={setting}");
             let path = write_temp("daily_disconnect", &body);
             let args = args_from_config(&path).unwrap();
             fs::remove_file(&path).ok();
@@ -5196,8 +5197,9 @@ mod config_tests {
             ("RELEASE_DISPLAY_AFTER_LOCK=0", false),
             ("RELEASE_DISPLAY_AFTER_LOCK=invalid", false),
         ] {
-            let body =
-                format!("VIRTUAL_DISPLAY=1\nPRIMARY_MODE=detach\nLOCK_ON_DISCONNECT=no\n{setting}\n");
+            let body = format!(
+                "VIRTUAL_DISPLAY=1\nPRIMARY_MODE=detach\nLOCK_ON_DISCONNECT=no\n{setting}\n"
+            );
             let path = write_temp("release_after_lock", &body);
             let args = args_from_config(&path).unwrap();
             fs::remove_file(&path).ok();
@@ -5539,7 +5541,10 @@ mod config_tests {
             ("", None),
             ("DISABLE_PROGRESSIVE=1\n", Some(false)),
             ("DISABLE_PROGRESSIVE=off\n", Some(true)),
-            ("ENABLE_PROGRESSIVE=\nDISABLE_PROGRESSIVE=yes\n", Some(false)),
+            (
+                "ENABLE_PROGRESSIVE=\nDISABLE_PROGRESSIVE=yes\n",
+                Some(false),
+            ),
             ("DISABLE_PROGRESSIVE=1\nENABLE_PROGRESSIVE=on\n", Some(true)),
             ("ENABLE_PROGRESSIVE=0\nDISABLE_PROGRESSIVE=0\n", Some(false)),
         ] {
