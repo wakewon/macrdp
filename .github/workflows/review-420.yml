@@ -204,6 +204,17 @@ jobs:
                           // While a flush burst OR a debounced resize is pending, don't""")
           p.write_text(s)
           PYTHON
+      - name: Compare a content filter refresh with a configuration update
+        if: contains(needs.target.outputs.tasks, 'refilter')
+        run: |
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          p = Path('src/capture.rs')
+          s = p.read_text().replace("    pub(crate) struct DisplayStream {","    pub(crate) struct DisplayStream {\n        filter: SCContentFilter,")
+          s = s.replace("Ok(Self { stream, samples })","Ok(Self { stream, samples, filter })")
+          s = s.replace("self.stream.stream.update_configuration(&self.stream_config)", "self.stream.stream.update_content_filter(&self.stream.filter)")
+          p.write_text(s)
+          PYTHON
       - name: Prepare FreeRDP and build the pinned server
         run: |
           brew install freerdp pkgconf &
