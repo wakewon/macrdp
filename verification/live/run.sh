@@ -53,7 +53,7 @@ def wait_for(proc, predicate):
     raise TimeoutError(f"{proc.args[0]} did not become ready")
 
 @contextlib.contextmanager
-def client_port(port, paced):
+def client_port(port, paced, path):
     # Throttle just this synthetic session. No changes to host networking,
     # no TLS termination, no content inspection and no external connections.
     if not paced:
@@ -65,10 +65,12 @@ def client_port(port, paced):
         nonlocal sent
         try:
             while data := source.recv(4096):
-                if limit:
+                # Keep CredSSP and display activation independent of pacing.
+                throttle = limit and (path / "scroll").exists()
+                if throttle:
                     time.sleep(len(data) / bytes_per_second)
                 dest.sendall(data)
-                if limit:
+                if throttle:
                     sent += len(data)
         except OSError:
             pass  # The client closes the socket once it sees a stable frame.
@@ -82,6 +84,8 @@ def client_port(port, paced):
         def serve():
             connection, _ = listener.accept()
             with connection, socket.create_connection(("127.0.0.1", port)) as upstream:
+                for endpoint in (connection, upstream):
+                    endpoint.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                 uploads = threading.Thread(target=relay, args=(connection, upstream, False), daemon=True)
                 uploads.start()
                 relay(upstream, connection, True)
@@ -105,6 +109,8 @@ def test(kind, port):
             args = [binary, "--bind", f"127.0.0.1:{port}", "--skip-auth", "--allow-sleep",
                     "--username", "boardtest", "--password", "loopback-only", "--no-h264",
                     "--cert-dir", path / "certs", "--log-dir", path]
+            if os.environ.get("FAST_CAPTURE") == "true":
+                args += ["--fps", "60"]
             if kind == "native":
                 width, height = native
                 args += ["--no-client-resolution"]
@@ -120,7 +126,7 @@ def test(kind, port):
                         sock.settimeout(.25)
                         return sock.connect_ex(("127.0.0.1", port)) == 0
                 wait_for(server, listening)
-                with client_port(port, kind.endswith("-paced")) as client:
+                with client_port(port, kind.endswith("-paced"), path) as client:
                     subprocess.run([root / "client", str(client), str(width), str(height)],
                                    cwd=path, timeout=90, check=True)
                 if board.poll() is not None or not (path / "idle").exists():
