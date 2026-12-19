@@ -167,7 +167,10 @@ impl AttachedDisplays {
             .unwrap_or_else(|e| e.into_inner()) = None;
         #[cfg(target_os = "macos")]
         {
-            self.preserve_extended();
+            // --make-primary lasts for the attachment, including idle time.
+            if self.promotion.is_none() {
+                self.preserve_extended();
+            }
             self.layout.forget();
         }
     }

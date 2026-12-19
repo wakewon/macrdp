@@ -194,10 +194,37 @@ impl OriginalLayout {
     }
 }
 
-/// A per-stream warp also moves the mouse on every resize. Only repair a
-/// stranded cursor after the virtual display has actually been unplugged.
+/// Leave a cursor on any usable screen alone, including a secondary or
+/// mirrored panel. A parked extended display is still active in CoreGraphics.
+#[cfg(any(target_os = "macos", test))]
+fn cursor_target(
+    active: &[Placed],
+    parked: Option<u32>,
+    main: u32,
+    (x, y): (f64, f64),
+) -> Option<Placed> {
+    let mut target = None;
+    for d in active {
+        if Some(d.id) == parked || d.w <= 0 || d.h <= 0 {
+            continue;
+        }
+        if x >= f64::from(d.x)
+            && x < f64::from(d.x + d.w)
+            && y >= f64::from(d.y)
+            && y < f64::from(d.y + d.h)
+        {
+            return None;
+        }
+        if target.is_none() || d.id == main {
+            target = Some(*d);
+        }
+    }
+    target
+}
+
+/// Called on confirmed disconnect or removal, never on a stream resize.
 #[cfg(target_os = "macos")]
-fn recover_cursor() {
+pub fn recover_cursor(parked: Option<u32>) {
     use core_graphics::display::CGDisplay;
     use core_graphics::event::CGEvent;
     use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
@@ -211,20 +238,12 @@ fn recover_cursor() {
     };
     let p = event.location();
     let active = OriginalLayout::active();
-    if active.is_empty()
-        || active.iter().any(|d| {
-            p.x >= f64::from(d.x)
-                && p.x < f64::from(d.x + d.w)
-                && p.y >= f64::from(d.y)
-                && p.y < f64::from(d.y + d.h)
-        })
-    {
+    let Some(d) = cursor_target(&active, parked, CGDisplay::main().id, (p.x, p.y)) else {
         return;
-    }
-    let b = CGDisplay::main().bounds();
+    };
     let center = CGPoint::new(
-        b.origin.x + b.size.width / 2.0,
-        b.origin.y + b.size.height / 2.0,
+        f64::from(d.x) + f64::from(d.w) / 2.0,
+        f64::from(d.y) + f64::from(d.h) / 2.0,
     );
     if let Err(e) = CGDisplay::warp_mouse_cursor_position(center) {
         tracing::warn!(
@@ -256,7 +275,7 @@ impl Drop for OriginalLayout {
                 tracing::warn!(%error, "restoring the original physical display positions failed");
             }
         }
-        recover_cursor();
+        recover_cursor(None);
     }
 }
 
@@ -424,6 +443,22 @@ mod tests {
 
     fn d(id: u32, x: i32, y: i32, w: i32, h: i32) -> Placed {
         Placed { id, x, y, w, h }
+    }
+
+    #[test]
+    fn disconnect_only_recovers_a_cursor_stranded_off_the_local_panels() {
+        let left = d(1, -500, 0, 500, 500);
+        let main = d(2, 0, 0, 500, 500);
+        let vd = d(3, 500, 0, 500, 500);
+        let all = [left, main, vd];
+        let remote = (500.0, 10.0);
+        assert_eq!(cursor_target(&all, Some(3), 2, remote), Some(main));
+        assert_eq!(cursor_target(&all, Some(3), 2, (-1.0, 10.0)), None);
+        assert_eq!(cursor_target(&all, None, 2, remote), None);
+        assert_eq!(cursor_target(&all[..2], None, 2, remote), Some(main));
+        assert_eq!(cursor_target(&[vd], Some(3), 3, remote), None);
+        let mirror = Placed { id: 4, ..vd };
+        assert_eq!(cursor_target(&[vd, mirror], Some(3), 3, remote), None);
     }
 
     #[test]
