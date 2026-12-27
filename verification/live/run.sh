@@ -143,6 +143,10 @@ def test(kind, port):
         if "video codec: legacy bitmap path" not in log:
             raise RuntimeError("server did not confirm the legacy bitmap path")
         scaled = "SCK scales the capture" in log or "configured size != native points or backing" in log
+        if scaled and (os.environ.get("PAIRED") == "true" or binary.name == "stock-main"):
+            expected = "configured size != native points or backing" if binary.name in ("stock-main","main-macrdp") else "SCK scales the capture"
+            if expected not in log:
+                raise RuntimeError("binary did not identify the expected scaling policy")
         if scaled != kind.startswith("scaled"):
             raise RuntimeError("unexpected scaling mode")
     finally:

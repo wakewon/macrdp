@@ -228,9 +228,14 @@ jobs:
         run: |
           brew install freerdp pkgconf &
           deps=$!
+          CARGO_TARGET_DIR="$PWD/target" cargo clean --manifest-path control/Cargo.toml -p macrdp
           CARGO_TARGET_DIR="$PWD/target" cargo build --locked --manifest-path control/Cargo.toml
+          grep -aqF "configured size != native points or backing" target/debug/macrdp
           cp target/debug/macrdp "$RUNNER_TEMP/stock-main"
+          cargo clean -p macrdp
           cargo build --locked
+          grep -aqF "SCK scales the capture" target/debug/macrdp
+          shasum -a 256 "$RUNNER_TEMP/stock-main" target/debug/macrdp
           wait "$deps"
           for exe in "$RUNNER_TEMP/stock-main" "$PWD/target/debug/macrdp"; do
             echo "STOCK $exe"
@@ -241,13 +246,20 @@ jobs:
         run: |
           python3 checks/verification/live/trace.py .
           python3 checks/verification/live/trace.py control
+          CARGO_TARGET_DIR="$PWD/target" cargo clean --manifest-path control/Cargo.toml -p macrdp
           CARGO_TARGET_DIR="$PWD/target" cargo build --locked --manifest-path control/Cargo.toml
+          grep -aqF "configured size != native points or backing" target/debug/macrdp
           cp target/debug/macrdp "$RUNNER_TEMP/main-macrdp"
+          cargo clean -p macrdp
       - name: Prepare FreeRDP and build the pinned server
         run: |
           brew install freerdp pkgconf &
           deps=$!
           cargo build --locked
+          if [[ -x "$RUNNER_TEMP/main-macrdp" ]]; then
+            grep -aqF "SCK scales the capture" target/debug/macrdp
+            shasum -a 256 "$RUNNER_TEMP/main-macrdp" target/debug/macrdp
+          fi
           wait "$deps"
       - name: Real FreeRDP client over loopback with capture on a disposable Mac
         if: runner.environment == 'github-hosted'
