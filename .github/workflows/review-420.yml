@@ -141,7 +141,7 @@ jobs:
   live:
     needs: target
     if: contains(needs.target.outputs.tasks, 'live')
-    runs-on: macos-15
+    runs-on: ${{ contains(needs.target.outputs.tasks, 'tahoe') && 'macos-26' || 'macos-15' }}
     timeout-minutes: 28
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -221,6 +221,21 @@ jobs:
           ref: 5e82abb3d0ad7e1d5c9f53530904d2826eb63a32
           persist-credentials: false
           path: control
+      - name: Check the unmodified binaries before tracing on macOS 26
+        if: contains(needs.target.outputs.tasks, 'tahoe') && contains(needs.target.outputs.tasks, 'paired') && runner.environment == 'github-hosted'
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          brew install freerdp pkgconf &
+          deps=$!
+          CARGO_TARGET_DIR="$PWD/target" cargo build --locked --manifest-path control/Cargo.toml
+          cp target/debug/macrdp "$RUNNER_TEMP/stock-main"
+          cargo build --locked
+          wait "$deps"
+          for exe in "$RUNNER_TEMP/stock-main" "$PWD/target/debug/macrdp"; do
+            echo "STOCK $exe"
+            bash checks/verification/live/run.sh "$exe" || echo "::warning::Check failures for $exe"
+          done
       - name: Trace both binaries on the same machine
         if: contains(needs.target.outputs.tasks, 'paired')
         run: |
