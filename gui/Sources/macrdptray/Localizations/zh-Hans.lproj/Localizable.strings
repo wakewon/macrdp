@@ -351,3 +351,5 @@
 "Enters your password on a locked Mac, including when switching clients. Anyone at the Mac may then use your desktop." = "仅在 Mac 已锁定时输入密码，切换客户端时也适用。解锁后，本机旁的人也可能使用你的桌面。";
 "Gather windows on connection. They stay on the virtual display after locking." = "连接时将窗口移到虚拟屏，锁定后留在原处。";
 "In Lock Screen settings, set Require password to Immediately." = "请在“锁定屏幕”设置中将“要求输入密码”设为“立即”。";
+"Sharp text" = "清晰文字";
+"When the screen is still, text and interface details are sent again without compression, so they look crisp rather than slightly blurred. H.264 only; one-monitor sessions." = "屏幕静止时，以无损方式重新发送文字和界面细节，使其清晰而不模糊。仅限 H.264；仅限单显示器会话。";

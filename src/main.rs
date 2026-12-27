@@ -61,6 +61,7 @@ mod runloop_thread;
 mod shield;
 mod stats;
 mod switcher_hud;
+mod tcp_drop;
 #[cfg(any(target_os = "macos", test))]
 mod ui_language;
 mod usb_redirect;
@@ -3060,6 +3061,8 @@ fn args_from_config_with_notes(path: &Path) -> Result<(Args, Vec<String>)> {
             "LOCK_ON_DISCONNECT_DELAY_MS",
             "MACRDP_LOCK_ON_DISCONNECT_DELAY_MS",
         ),
+        // How soon a connection whose network is gone is dropped (tcp_drop.rs).
+        ("TCP_DROP_SECS", "MACRDP_TCP_DROP_SECS"),
         // --multi-monitor: the most monitors a mid-session layout may have
         // (CaptureDisplay::monitor_count).
         ("MULTI_MONITOR_MAX", "MACRDP_MULTI_MONITOR_MAX"),
@@ -3255,6 +3258,7 @@ const CONFIG_KEYS: &[&str] = &[
     "REVERSE_SCROLL",
     "RICH_CLIPBOARD",
     "STATS_ENDPOINT",
+    "TCP_DROP_SECS",
     "TLS_CERT",
     "TLS_KEY",
     "UDP_MIGRATE_EGFX",
@@ -4637,6 +4641,22 @@ async fn async_main() -> Result<()> {
         args.bind.port(),
         username,
     );
+    // How soon a connection whose network is gone is dropped (TCP_DROP_SECS).
+    // On by default only with lock-on-disconnect in effect (it needs a blanking
+    // mode): there a dead connection keeps the Mac from locking. A blanking mode
+    // alone keeps its screen hidden while the connection lives, and dropping it
+    // early would show the unlocked desktop until the client reconnects.
+    let tcp_drop = tcp_drop::configured(
+        args.lock_on_disconnect
+            && (args.detach_primary || args.capture_primary || args.shield_primary),
+    );
+    if let Some(drop) = tcp_drop {
+        info!(
+            secs = drop.as_secs(),
+            "connections are dropped after about this long without hearing from the client \
+             (TCP_DROP_SECS)"
+        );
+    }
     let mut relay_source = if args.relay_socket {
         let path = local_socket::app_support_path(relay_socket::SOCKET_NAME)
             .context("--relay-socket: no home directory for the socket")?;
@@ -4644,14 +4664,26 @@ async fn async_main() -> Result<()> {
             args.bind,
             &path,
             relay_limit,
+            tcp_drop,
         )?)
     } else {
         None
     };
+    // Without --relay-socket, the TCP listener RdpServer::run would bind,
+    // with the drop time set on each connection.
+    let mut tcp_source = match relay_source {
+        Some(_) => None,
+        None => Some(tcp_drop::TcpDropSource::new(
+            ironrdp_server::TcpConnectionSource::bind(args.bind)
+                .with_context(|| format!("bind {}", args.bind))?,
+            tcp_drop,
+        )),
+    };
     let serve = async {
-        match relay_source.as_mut() {
-            Some(source) => server.serve(source).await,
-            None => server.run().await,
+        match (relay_source.as_mut(), tcp_source.as_mut()) {
+            (Some(source), _) => server.serve(source).await,
+            (None, Some(source)) => server.serve(source).await,
+            (None, None) => unreachable!("one of the two sources is bound"),
         }
     };
     // The server future runs on this (the main) thread; the heartbeat beside
@@ -5450,7 +5482,7 @@ mod config_tests {
             assert_eq!(read_password_file(&p).unwrap().as_str(), "two", "{body:?}");
             fs::remove_file(&p).ok();
         }
-        let p = write_pw("pwf7", " sp ace\t\n");
+        let p = write_pw("pwf11", " sp ace\t\n");
         assert_eq!(read_password_file(&p).unwrap().as_str(), " sp ace\t");
         fs::remove_file(&p).ok();
 

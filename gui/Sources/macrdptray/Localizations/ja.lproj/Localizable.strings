@@ -351,3 +351,5 @@
 "Enters your password on a locked Mac, including when switching clients. Anyone at the Mac may then use your desktop." = "クライアントの切り替え時も、Mac がロックされている場合にパスワードを入力します。解除後は Mac の前にいる人もデスクトップを操作できる場合があります。";
 "Gather windows on connection. They stay on the virtual display after locking." = "接続時にウインドウを仮想ディスプレイに移動し、ロック後もそのままにします。";
 "In Lock Screen settings, set Require password to Immediately." = "「ロック画面」設定で、パスワードを要求するまでの時間を「すぐに」にしてください。";
+"Sharp text" = "くっきりした文字";
+"When the screen is still, text and interface details are sent again without compression, so they look crisp rather than slightly blurred. H.264 only; one-monitor sessions." = "画面が静止しているとき、文字やインターフェイスの細部を圧縮せずに送り直し、ぼやけずにくっきり表示します。H.264 のみ。モニター 1 台のセッションのみ。";

@@ -347,7 +347,6 @@ async fn audio_filter(
     target_display_id: Option<&crate::virtual_display::DisplayTarget>,
 ) -> anyhow::Result<screencapturekit::prelude::SCContentFilter> {
     use anyhow::Context;
-    use screencapturekit::async_api::AsyncSCShareableContent;
     use screencapturekit::prelude::SCContentFilter;
     // Audio can start before video. Do not let it independently trigger
     // ScreenCaptureKit's permission prompt on each reconnect.
@@ -357,11 +356,13 @@ async fn audio_filter(
     );
     let mut retries = 0;
     loop {
-        let content = AsyncSCShareableContent::get().await.map_err(|e| {
-            crate::capture::screen_recording_denied(anyhow::anyhow!(
-                "SCShareableContent for audio: {e:?}"
-            ))
-        })?;
+        let content = crate::capture::shareable_content_for_displays()
+            .await
+            .map_err(|e| {
+                crate::capture::screen_recording_denied(anyhow::anyhow!(
+                    "SCShareableContent for audio: {e:?}"
+                ))
+            })?;
         let displays = content.displays();
         let target = target_display_id
             .map(|t| t.id().context("virtual audio session ended"))

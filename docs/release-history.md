@@ -4,6 +4,45 @@ What each release delivered, newest first. (This is the narrative version —
 see the [GitHub releases](https://github.com/clintcan/macrdp/releases) for
 tags, dates, and downloadable artifacts.)
 
+## v0.19.6 — memory that no longer grows with every keystroke and mouse move
+
+- **The server no longer keeps a little memory for every keystroke and mouse move (#431, thanks @jamesjss).** The threads that handle input never emptied macOS's autorelease pool, so each mouse or keyboard event left about 560 bytes behind for as long as the server ran, and reading the cursor through AppKit (a rare fallback) left hundreds of KB a read. A server that had been up for 28 days had reached 3.2 GB. Input events and the cursor fallback now run inside a pool. Measured with `heap` on a Mac mini: a one-minute session on v0.19.5 left 2,428 `CFData` objects behind (from 29); a session over twice as long with this fix left 72.
+
+**Verified before release**
+
+- fmt, clippy (stable and nightly), all 690 tests (a new one checks that cursor reads free their memory, and fails without the fix), the controller's 39 Swift tests, the translation check and the IronRDP pin check; CI green.
+- On a Mac mini with Windows App for Mac: the `heap` measurements above, before and after the fix. The fix has run there for a short while so far (one session, no errors); the change itself is small.
+
+## v0.19.5 — the microphone from mstsc on Windows 11 at the right speed, and faster connects
+
+- **The microphone from mstsc on Windows 11 no longer plays fast and choppy (#427, #432; thanks @eduardocp for the report and the measurements).** mstsc 10.0.26100 sends only half the audio it should when it records in mono: 441 bytes every 10 ms at 44.1 kHz, so the voice came out high-pitched with gaps. Asking for a different packet size or for 48 kHz didn't help; in stereo the same mstsc sends the full stream. The server now offers stereo first and takes it whenever the client offers it, keeping mono for clients that can't do stereo. The mic stream uses about twice the bandwidth (about 1.4 Mbit/s), the same as the sound going the other way.
+- **Faster connects on a Mac that has been up a long time (#426, thanks @jourdant).** On macOS 26.6.2, WindowServer can leave thousands of invisible windows behind over display sleep and wake, and each of macrdp's display queries then took about 8 seconds: a client sat on a black screen for up to 17 s after logging in. macrdp now asks only for the displays and the windows on screen, which takes about 20 ms.
+- **The first picture comes sooner (clintcan/IronRDP#13, thanks @rophy).** The server no longer sends a network test burst before the session starts; it measures the link from the first large picture instead. On a 3 Mbit/s link with 100 ms latency the first picture came about 1.8 s sooner, and clients still see the network as fast on a LAN.
+- **A redirected camera logs its progress once a minute (#428)**, not once a second. The manual now explains why a webcam redirected as a RemoteFX USB device shows grey on mstsc, and to use mstsc's *Video capture devices* option instead.
+- **A test that could fail at random is fixed (#430).**
+
+**Verified before release**
+
+- fmt, clippy (stable and nightly), all 689 tests, the controller's 39 Swift tests, the translation check and the IronRDP pin check; CI green for every PR.
+- On a Mac mini in daily use, with Windows 11 mstsc 26100 and Windows App for Mac: the microphone opened in stereo at the full 44,100 frames a second and sounded right on both. The release code then ran for 34 hours on one server process with no panics or errors.
+
+## v0.19.4 — a security release, and a file paste that survives a new copy on the client
+
+A security release: **upgrade if other people have accounts on your Mac.**
+
+- **Two ways for another account on the same Mac to reach what isn't theirs ([GHSA-w8w5-9q5x-4v5p](https://github.com/clintcan/macrdp/security/advisories/GHSA-w8w5-9q5x-4v5p), thanks @devtrf).** Both need a second account on the Mac (an ordinary, non-admin one); neither is reachable over the network.
+  - **The redirected drive** (only with drive redirection on; it's off by default). The drive's local file server answered during the 4 s before macrdp mounted it, and the path it asked for wasn't secret, so another account could mount the client's drive first and read or write it until macrdp's own mount failed and cut it off. The server now starts only when macrdp mounts, and mounting needs a random token that no reply reveals. What remains is a window of milliseconds in which an account would have to race macrdp's own mount, and it would be cut off as soon as macrdp's mount failed.
+  - **The stored password.** The controller (and `dist/install.sh`) stored your Mac login password with a command that carried it in its arguments, and every account on the Mac can read other users' process arguments while they run. It now goes to the Keychain through the command's input instead, and the controller checks it was stored. If other people have accounts on your Mac and you set or changed the password in the controller before 0.19.4, consider changing your Mac login password.
+- **A copy on the client no longer aborts a file paste in progress (#422).** Copying anything on the client while a file was being pasted onto the Mac made the paste fail. The paste now keeps reading from the file list it started with. Verified with a 408 MB file: the paste finished 40 s after a new copy on the client, byte-exact.
+- **Sharp text has a switch (#421).** Settings › Media › **Sharp text** turns the lossless text refinement on or off (the `LOSSLESS_TEXT` setting; on by default). Before, only `config.env` could change it.
+- **Docs (#423):** the paste gate for 1.0 recorded as verified.
+
+**Verified before release**
+
+- fmt, clippy (stable and nightly), all 686 tests, the controller's 39 Swift tests and the translation check; CI green for every PR.
+- **A 48 h soak** of this code (main plus the security fix) on a Mac mini in daily use: one server process throughout, 0 panics, memory 17–120 MB tracking sessions with no growth, flat threads and open files, 5 connections, 24 resizes, no mstsc pipeline restart.
+- Live on the same Mac with Windows 11 mstsc: a redirected drive mounted through the new token path and a file opened on it; the controller stored the password, and the server started by launchd read it with no Keychain prompt; the paste test above.
+
 ## v0.19.3 — config.env read the same way everywhere, and a likely fix for mstsc drops after moving between monitors
 
 A fix release.

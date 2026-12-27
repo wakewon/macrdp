@@ -282,6 +282,9 @@ clients a normal one (see [Configuration](configuration.md)).
 - **Bitrate** sets the H.264 target. With **Adaptive bitrate** on, this is the ceiling.
   macrdp reduces the bitrate under congestion and raises it as the network recovers. Progressive uses this value
   to space out updates and can exceed it during large redraws. Legacy bitmaps ignore it.
+- **Sharp text**: when the screen is still, macrdp sends text and interface details again
+  without compression, so they look crisp instead of slightly blurred. Leave it on; it works with
+  H.264 and in one-monitor sessions. (Config key `LOSSLESS_TEXT`.)
 - **HiDPI capture**: for the Mac's *physical* screen only (without the virtual display): sends its
   full Retina resolution.
 - **AAC audio**: compresses the sound (about 11× less data) at the cost of ~40–50 ms more delay.
@@ -372,7 +375,10 @@ Notes:
 - **Smart card**: macOS only loads the handler when a particular USB device is plugged in, so an
   unattended Mac needs one left attached. See [Smart-card redirection](smart-card-redirection.md).
 - **USB**: experimental; mass storage and game controllers work. For a webcam, use the camera
-  option above instead. Details in [Features](features.md).
+  option above instead: with mstsc, a webcam forwarded as a USB device (under *Other supported
+  RemoteFX USB devices*) shows only a grey picture, because mstsc refuses the camera's USB
+  requests. Untick it there and tick it under *Video capture devices*; it then appears as "macrdp
+  Camera". Details in [Features](features.md).
 
 ## Keyboard and shortcuts
 

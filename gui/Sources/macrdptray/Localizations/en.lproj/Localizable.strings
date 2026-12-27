@@ -351,3 +351,5 @@
 "Enters your password on a locked Mac, including when switching clients. Anyone at the Mac may then use your desktop." = "Enters your password on a locked Mac, including when switching clients. Anyone at the Mac may then use your desktop.";
 "Gather windows on connection. They stay on the virtual display after locking." = "Gather windows on connection. They stay on the virtual display after locking.";
 "In Lock Screen settings, set Require password to Immediately." = "In Lock Screen settings, set Require password to Immediately.";
+"Sharp text" = "Sharp text";
+"When the screen is still, text and interface details are sent again without compression, so they look crisp rather than slightly blurred. H.264 only; one-monitor sessions." = "When the screen is still, text and interface details are sent again without compression, so they look crisp rather than slightly blurred. H.264 only; one-monitor sessions.";

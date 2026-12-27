@@ -30,10 +30,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Status
 
 Functional v0 — daily-driver usable on a trusted LAN and over the internet
-(VPN/ZeroTier). **Latest release: v0.19.3** (ClearCodec sequence kept across ResetGraphics, likely mstsc 0xd06 fix #419;
-config.env read one way in server and controller: repeated flags, on/off spellings, BOM/CR, unknown-key warnings
-#410/#412/#414/#416/#417; v0.19.2: picky-asn1-der 0.5.9 #395, CURSOR_SCALE #398, Cmd+` off the server thread #405;
-v0.16.0: security release, GHSA-hj29-c88f-pgxc and GHSA-cq74-q9j5-33c7).
+(VPN/ZeroTier). **Latest release: v0.19.6** (autorelease pools around input and the NSCursor fallback #431; v0.19.5: mic in stereo: mstsc 26100 sends half-rate mono #427/#432; display-only SCK queries #426;
+connect-time auto-detect off, IronRDP pin 85e4fa1d; v0.19.4: security release GHSA-w8w5-9q5x-4v5p: drive NFS mount token + bind at mount,
+Keychain password via `security -i` stdin; paste survives a client copy #422; Sharp text switch #421; v0.19.3: ClearCodec
+sequence across ResetGraphics #419, config.env read one way #410-#417; v0.16.0: security release, GHSA-hj29-c88f-pgxc and
+GHSA-cq74-q9j5-33c7).
 **Per-release detail — what shipped, what was verified live, the war stories — lives in
 `docs/release-history.md`; read it before reasoning about when/why something changed.**
 Release cuts update that file, the README Status (replace the **Latest** line and push the
