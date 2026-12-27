@@ -218,18 +218,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             setup.image = NSImage(systemSymbolName: "exclamationmark.circle", accessibilityDescription: SetupText.attention)
         }
         menu.addItem(setup)
+        if let pid = st.pid, let path = parkedDisplaySocket(pid: pid) {
+            let release = item(L("Disconnect Virtual Display"), #selector(disconnectDisplay(_:)))
+            release.representedObject = path
+            release.tag = pid
+            release.toolTip = L("Remaining windows may appear on the Mac.")
+            menu.addItem(release)
+        }
         menu.addItem(languageMenuItem())
         menu.addItem(.separator())
 
         let running = st.pid != nil
         if running {
-            if let pid = st.pid, let path = parkedDisplaySocket(pid: pid) {
-                let release = item(L("Disconnect Virtual Display"), #selector(disconnectDisplay(_:)))
-                release.representedObject = path
-                release.tag = pid
-                release.toolTip = L("Remaining windows may appear on the Mac.")
-                menu.addItem(release)
-            }
             menu.addItem(item(L("Stop"), #selector(stop)))
             menu.addItem(item(L("Restart"), #selector(restart)))
         } else {
