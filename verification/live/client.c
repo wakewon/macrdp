@@ -145,6 +145,9 @@ static int verify(rdpContext* ctx, int w, int h) {
         if (final && !bad && caret == 1 && edited) {
             if (!stable) {
                 stable = now;
+                struct timespec wall;
+                clock_gettime(CLOCK_REALTIME, &wall);
+                printf("TRACE client mark unix=%.6f after_idle=%.3f\n", wall.tv_sec + wall.tv_nsec / 1e9, now-edited);
                 printf("Final decoded mark after %.2fs since scroll start\n", now - scrolling);
             }
             if (now - stable >= 2) {

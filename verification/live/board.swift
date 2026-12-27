@@ -105,7 +105,7 @@ final class Fixture {
             }
         }
         guard !windows.isEmpty, FileManager.default.fileExists(atPath: "scroll") else { return }
-        if tick >= 68 { return }
+        if tick >= 120 { return }
         tick += 1
         if tick <= 32 {
             for board in boards {
@@ -137,9 +137,18 @@ final class Fixture {
                     print("Small WindowServer marker frame=\(mark.frame)")
                 }
             }
+            print("TRACE board unix=\(Date().timeIntervalSince1970)")
             print("Board committed its final mark at \(Date())")
             try! Data().write(to: URL(fileURLWithPath: "idle"))
             // No further invalidation. A lost final paint stays lost.
+        } else if tick == 116 && ProcessInfo.processInfo.environment["PULSE"] == "true" {
+            // Force a disjoint change about two seconds later. Leave the mark untouched.
+            for board in boards {
+                board.step = 0
+                board.setNeedsDisplay(NSRect(x: 0, y: 0, width: 24, height: 24))
+                board.displayIfNeeded()
+            }
+            print("TRACE disjoint invalidation unix=\(Date().timeIntervalSince1970)")
         } else if tick == 68 {
             if marks.isEmpty { boards.forEach { $0.diagnose() } }
         }

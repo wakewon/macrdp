@@ -101,7 +101,7 @@ def client_port(port, paced, path):
             raise RuntimeError("the paced session received no traffic")
 
 def test(kind, port):
-    path = root / kind
+    path = root / f"{port}-{kind}"
     path.mkdir()
     print(f"::group::FreeRDP legacy {kind}", flush=True)
     try:
@@ -156,6 +156,22 @@ if os.environ.get("MIRROR_ONLY") == "true":
     cases = ("scaled", "native", "scaled-large")
 if os.environ.get("PACED_CASES") == "true":
     cases = ("scaled-paced", "virtual-ios-1x-paced")
+if os.environ.get("PAIRED") == "true":
+    upstream = pathlib.Path(os.environ["UPSTREAM_BIN"])
+    candidate = binary
+    offset = 0
+    for kind in ("scaled", "scaled-large", "native"):
+        for i, binary in enumerate((upstream, candidate, candidate, upstream)):
+            os.environ["PULSE"] = "true" if i >= 2 else "false"
+            label = f"{kind} {'main' if binary == upstream else '391'} pulse={os.environ['PULSE']}"
+            print("RUN", label, flush=True)
+            try:
+                test(kind, 3395 + offset)
+            except Exception as exc:
+                print(f"::warning::{label}: {exc}", flush=True)
+                failed.append(label)
+            offset += 1
+    cases = ()
 for offset, kind in enumerate(cases):
     try:
         test(kind, 3395 + offset)

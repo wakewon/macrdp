@@ -215,6 +215,19 @@ jobs:
           s = s.replace("self.stream.stream.update_configuration(&self.stream_config)", "self.stream.stream.update_content_filter(&self.stream.filter)")
           p.write_text(s)
           PYTHON
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        if: contains(needs.target.outputs.tasks, 'paired')
+        with:
+          ref: 5e82abb3d0ad7e1d5c9f53530904d2826eb63a32
+          persist-credentials: false
+          path: control
+      - name: Trace both binaries on the same machine
+        if: contains(needs.target.outputs.tasks, 'paired')
+        run: |
+          python3 checks/verification/live/trace.py .
+          python3 checks/verification/live/trace.py control
+          CARGO_TARGET_DIR="$PWD/target" cargo build --locked --manifest-path control/Cargo.toml
+          cp target/debug/macrdp "$RUNNER_TEMP/main-macrdp"
       - name: Prepare FreeRDP and build the pinned server
         run: |
           brew install freerdp pkgconf &
@@ -225,6 +238,8 @@ jobs:
         if: runner.environment == 'github-hosted'
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          PAIRED: ${{ contains(needs.target.outputs.tasks, 'paired') }}
+          UPSTREAM_BIN: ${{ runner.temp }}/main-macrdp
           OBSERVE_CAPTURE: ${{ contains(needs.target.outputs.tasks, 'observe') }}
           NATIVE_INVALIDATION: ${{ contains(needs.target.outputs.tasks, 'view') }}
           MIRROR_ONLY: ${{ contains(needs.target.outputs.tasks, 'mirrors') }}
