@@ -1441,7 +1441,7 @@ impl RdpServerDisplay for CaptureDisplay {
 }
 
 impl CaptureDisplay {
-    pub(crate) fn attach_display(
+    fn attach_display(
         &self,
         tracker: &SessionTracker,
         size: (u16, u16),

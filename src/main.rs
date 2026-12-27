@@ -3842,7 +3842,7 @@ async fn async_main() -> Result<()> {
     #[cfg(target_os = "macos")]
     let permission_activity = permissions::ActivityHook::default();
     #[cfg(target_os = "macos")]
-    let permissions_ready = {
+    {
         if !args.allow_sleep {
             let _ = prevent_sleep(if headless { "-ims" } else { "-dimsu" });
         }
@@ -3850,8 +3850,8 @@ async fn async_main() -> Result<()> {
             session_tracker.clone(),
             permission_activity.clone(),
             shutdown,
-        )
-    };
+        );
+    }
     #[cfg(not(target_os = "macos"))]
     tracing::warn!("Built for a non-macOS target — capture is a static-rectangle stub.");
 
@@ -4215,14 +4215,8 @@ async fn async_main() -> Result<()> {
     };
 
     if args.virtual_display {
-        // A parked desktop blocks the automatic restart after a grant.
-        // Defer creation during onboarding or with per-session release.
-        #[cfg(target_os = "macos")]
-        if permissions_ready && !session_tracker.release_display_after_lock {
-            let mut idle = display.attach_display(&session_tracker, (width, height), false)?;
-            idle.park();
-            *session_tracker.parked.lock().unwrap() = Some(idle);
-        }
+        // Leave the desktop empty until updates() knows the client's size.
+        // Applying unrelated settings can restart the listener while idle.
         let auto_unlock = headless && args.auto_unlock && !args.skip_auth;
         spawn_primary_overlay_watcher(
             session_tracker.clone(),
