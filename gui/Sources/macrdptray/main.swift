@@ -47,6 +47,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// The tabbed Settings window (SettingsWindow.swift); nil while closed.
     var settingsWindowController: SettingsWindowController?
+    // Reopen the same model if the user closes Settings during a restart.
+    var pendingSettings: SettingsModel?
     var setupWindowController: SetupWindowController?
     var inputPanel: InputSetupPanel?
     var aboutWindowController: AboutWindowController?
@@ -222,8 +224,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(languageMenuItem())
         menu.addItem(.separator())
 
-        let running = st.pid != nil
-        if running {
+        if let pending = pendingSettings {
+            let title = pending.applyState == .saving ? L("Saving settings…") : L("Saved — restarting server…")
+            menu.addItem(NSMenuItem(title: title, action: nil, keyEquivalent: ""))
+        } else if st.pid != nil {
             if let pid = st.pid, let path = parkedDisplaySocket(pid: pid) {
                 let release = item(L("Disconnect Virtual Display"), #selector(disconnectDisplay(_:)))
                 release.representedObject = path
@@ -922,14 +926,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func readConfig() -> [String: String] {
         guard let text = try? String(contentsOf: configURL, encoding: .utf8) else { return [:] }
         return parseConfigText(text)
-    }
-
-    func writeConfig(key: String, value: String) {
-        let value = configSafeValue(value)
-        ensureConfigExists()
-        guard let text = try? String(contentsOf: configURL, encoding: .utf8) else { return }
-        let out = configTextSetting(text, key: key, value: value)
-        try? out.write(to: configURL, atomically: true, encoding: .utf8)
     }
 
     func ensureConfigExists() {
