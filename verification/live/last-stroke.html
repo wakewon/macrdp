@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>macrdp · Last stroke check</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#10171e;color:#f2f5f8;font:16px/1.45 -apple-system,BlinkMacSystemFont,sans-serif}
+main{max-width:1120px;margin:auto;padding:clamp(12px,3vw,36px)}
+header,footer{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+strong{font-size:20px}small{color:#91aebb;font:12px ui-monospace,monospace;letter-spacing:.08em}
+button{background:#a4f5d2;border:0;border-radius:9px;color:#122c24;padding:12px 22px;font-weight:600;font-family:inherit;font-size:16px;cursor:pointer}
+p{color:#c2d0db;max-width:82ch;margin:14px 0 18px}canvas{display:block;width:100%;height:clamp(160px,49vh,610px);background:black}
+footer{margin-top:14px;color:#a4f5d2;font-size:14px}b{color:white}
+</style>
+<main>
+<header><div><small>MACRDP / BITMAPUPDATE</small><br><strong id="title">Last stroke check</strong></div><button id="run">Run · Space</button></header>
+<p id="guide">Run on the remote Mac. After scrolling stops, keep still. One second later a white stroke should appear in the black center square. Wait five seconds before moving the pointer.</p>
+<canvas width="1280" height="560" aria-label="A scrolling checkerboard with a small white stroke drawn last"></canvas>
+<footer><span id="hint">Check for a missing stroke or stale squares. Repeat three times.</span><small>OFFLINE · NO RECORDING</small></footer>
+</main>
+<script>
+const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d'), run=document.querySelector('#run');
+if(navigator.language.startsWith('zh')){
+ document.documentElement.lang='zh';
+ document.querySelector('#title').textContent='最后一笔显示测试';
+ run.textContent='开始 · 空格键';
+ document.querySelector('#guide').textContent='请在远程 Mac 打开。点击开始后不要移动鼠标或触屏。棋盘停下 1 秒后，中心黑格应出现一条白色竖线。保持静止 5 秒，再移动指针。';
+ document.querySelector('#hint').textContent='检查白线是否迟到、棋盘有无残影。建议重复三次。';
+}
+function board(offset){
+ ctx.fillStyle='#000';ctx.fillRect(0,0,1280,560);
+ ctx.fillStyle='#d3e1ec';
+ for(let y=0;y<9;y++)for(let x=0;x<15;x++){
+  if((x+y)%2===0)ctx.fillRect(Math.round(x*1280/15),y*80-offset,86,80);
+ }
+ ctx.fillStyle='#000';ctx.fillRect(595,235,90,90);
+}
+let busy=false;
+function start(){
+ if(busy)return;
+ busy=true;run.blur();
+ const t0=performance.now();
+ function tick(){
+  const dt=performance.now()-t0;
+  board(Math.floor(dt*0.6)%160);
+  if(dt<1200){setTimeout(tick,32);return}
+  board(80);
+  setTimeout(()=>{
+   ctx.fillStyle='white';ctx.fillRect(636,268,8,24);
+   setTimeout(()=>{busy=false},5000);
+  },1000);
+ }
+ tick();
+}
+board(0);
+run.onclick=start;
+window.addEventListener('keydown',e=>{if(e.code==='Space'){e.preventDefault();if(!e.repeat)start()}});
+</script>
+</html>
