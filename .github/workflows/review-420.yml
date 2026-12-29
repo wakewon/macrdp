@@ -228,7 +228,7 @@ jobs:
           PACED_CASES: ${{ contains(needs.target.outputs.tasks, 'paced') }}
         run: bash checks/verification/live/run.sh "$PWD/target/debug/macrdp"
   events:
-    if: github.repository == 'wakewon/macrdp'
+    if: github.repository == 'wakewon/macrdp' && !contains(github.event.head_commit.message, 'pointer')
     strategy:
       matrix:
         os: [macos-15, macos-26]
@@ -244,7 +244,7 @@ jobs:
           clang -fobjc-arc -framework Cocoa verification/live/input.m -o "$RUNNER_TEMP/input"
           "$RUNNER_TEMP/input"
   codec:
-    if: github.repository == 'wakewon/macrdp'
+    if: github.repository == 'wakewon/macrdp' && !contains(github.event.head_commit.message, 'pointer')
     runs-on: macos-15
     timeout-minutes: 28
     strategy:
@@ -286,3 +286,47 @@ jobs:
         run: |
           export PKG_CONFIG_PATH="$(brew --prefix freerdp)/lib/pkgconfig"
           bash scripts/test-progressive-freerdp.sh
+  pointer:
+    needs: target
+    if: contains(needs.target.outputs.tasks, 'pointer')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 28
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+      RUSTFLAGS: '--cap-lints warn'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: ${{ needs.target.outputs.ref }}
+          persist-credentials: false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+          path: checks
+          sparse-checkout: verification/live
+      - uses: actions-rust-lang/setup-rust-toolchain@46268bd060767258de96ed93c1251119784f2ab6
+        with:
+          toolchain: '1.95.0'
+          cache: false
+      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
+        with:
+          shared-key: session-mobile-test-rust
+          save-if: false
+      - name: Loopback input to AppKit with the daily server
+        if: runner.environment == 'github-hosted'
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          brew install freerdp pkgconf &
+          deps=$!
+          python3 checks/verification/live/remote.py
+          swiftc gui/Sources/macrdpshield/main.swift -o "$RUNNER_TEMP/macrdpshield"
+          export MACRDP_SHIELD_HELPER="$RUNNER_TEMP/macrdpshield"
+          cargo build --locked
+          wait "$deps"
+          bash checks/verification/live/run.sh "$PWD/target/debug/macrdp"
