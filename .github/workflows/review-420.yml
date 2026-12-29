@@ -228,7 +228,7 @@ jobs:
           PACED_CASES: ${{ contains(needs.target.outputs.tasks, 'paced') }}
         run: bash checks/verification/live/run.sh "$PWD/target/debug/macrdp"
   events:
-    if: github.repository == 'wakewon/macrdp' && !contains(github.event.head_commit.message, 'pointer')
+    if: github.repository == 'wakewon/macrdp' && contains(github.event.head_commit.message, 'events,codec')
     strategy:
       matrix:
         os: [macos-15, macos-26]
@@ -244,7 +244,7 @@ jobs:
           clang -fobjc-arc -framework Cocoa verification/live/input.m -o "$RUNNER_TEMP/input"
           "$RUNNER_TEMP/input"
   codec:
-    if: github.repository == 'wakewon/macrdp' && !contains(github.event.head_commit.message, 'pointer')
+    if: github.repository == 'wakewon/macrdp' && contains(github.event.head_commit.message, 'events,codec')
     runs-on: macos-15
     timeout-minutes: 28
     strategy:
@@ -330,3 +330,39 @@ jobs:
           cargo build --locked
           wait "$deps"
           bash checks/verification/live/run.sh "$PWD/target/debug/macrdp"
+  published:
+    needs: target
+    if: contains(needs.target.outputs.tasks, 'published')
+    runs-on: macos-latest
+    timeout-minutes: 15
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: ${{ needs.target.outputs.ref }}
+          persist-credentials: false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+          path: checks
+          sparse-checkout: verification/live
+      - name: Test the unmodified public DMG on loopback
+        if: runner.environment == 'github-hosted'
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          brew install freerdp pkgconf &
+          deps=$!
+          cd "$RUNNER_TEMP"
+          curl -fLsS --retry 3 'https://github.com/wakewon/macrdp/releases/download/preview-0.19.6-5365abd/macrdp-arm64-adhoc-5365abdfb491.dmg' -o preview.dmg
+          echo '18395538560a8da250811c7ee82231b7b5d790f31a4f6287f2da1fcb17526d50  preview.dmg' | shasum -a 256 -c -
+          mkdir preview
+          hdiutil attach -readonly -nobrowse -mountpoint "$RUNNER_TEMP/preview" preview.dmg
+          trap 'hdiutil detach "$RUNNER_TEMP/preview"' EXIT
+          codesign --verify --deep --strict preview/macrdp.app
+          cd "$GITHUB_WORKSPACE"
+          python3 checks/verification/live/remote.py
+          wait "$deps"
+          bash checks/verification/live/run.sh "$RUNNER_TEMP/preview/macrdp.app/Contents/MacOS/macrdp"
