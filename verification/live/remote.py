@@ -45,3 +45,34 @@ s=p.read_text().replace('            print(f"Native', '''            if kind!="v
             print(f"Native''').replace('                if board.poll() is not None or not (path / "idle").exists():','                time.sleep(5)\n                if board.poll() is not None:')
 s=s.replace('cases = ("scaled", "native", "virtual", "virtual-ios-1x", "scaled-large")','cases = ("virtual-keep","virtual-shield","virtual-detach")')
 p.write_text(s)
+# Reconnect at different resolutions on one server, not a live rotation.
+import os
+if os.environ.get('RECONNECT_INPUT')=='true':
+    s=s[:s.index('def test(kind, port):')]+'''port=3395
+failed=[]
+args=[binary,"--bind",f"127.0.0.1:{port}","--skip-auth","--username","boardtest",
+      "--password","loopback-only","--no-h264","--cert-dir",root/"certs","--log-dir",root,
+      "--virtual-display","--detach-primary","--no-lock-on-disconnect"]
+try:
+    with background(args,root) as server:
+        def listening():
+            with socket.socket() as sock:
+                sock.settimeout(.25)
+                return sock.connect_ex(("127.0.0.1",port))==0
+        wait_for(server,listening)
+        for i,(width,height) in enumerate([(1920,1080),(1100,1080),(1080,572),(572,1080),(1920,1080)]):
+            path=root/str(i)
+            path.mkdir()
+            print(f"RECONNECT {i} {width}x{height}",flush=True)
+            with background([root/"board"],path) as board:
+                wait_for(board,(path/"ready").exists)
+                r=subprocess.run([root/"client",str(port),str(width),str(height)],cwd=path,timeout=55)
+                if r.returncode: failed.append(i)
+                time.sleep(6)
+finally:
+    for log in root.glob("macrdp.log*"):
+        print(log.read_text(errors="replace"))
+if failed: sys.exit(f"Failed reconnects: {failed}")
+PY
+'''
+    p.write_text(s)
