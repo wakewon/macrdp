@@ -52,7 +52,7 @@ if os.environ.get('RECONNECT_INPUT')=='true':
 failed=[]
 args=[binary,"--bind",f"127.0.0.1:{port}","--skip-auth","--username","boardtest",
       "--password","loopback-only","--no-h264","--cert-dir",root/"certs","--log-dir",root,
-      "--virtual-display","--detach-primary","--no-lock-on-disconnect"]
+      "--width","1920","--height","1080","--virtual-display","--detach-primary","--no-lock-on-disconnect"]
 try:
     with background(args,root) as server:
         def listening():
