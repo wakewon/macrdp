@@ -227,3 +227,62 @@ jobs:
           FAST_CAPTURE: ${{ contains(needs.target.outputs.tasks, 'fps60') }}
           PACED_CASES: ${{ contains(needs.target.outputs.tasks, 'paced') }}
         run: bash checks/verification/live/run.sh "$PWD/target/debug/macrdp"
+  events:
+    if: github.repository == 'wakewon/macrdp'
+    strategy:
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          clang -fobjc-arc -framework Cocoa verification/live/input.m -o "$RUNNER_TEMP/input"
+          "$RUNNER_TEMP/input"
+  codec:
+    if: github.repository == 'wakewon/macrdp'
+    runs-on: macos-15
+    timeout-minutes: 28
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: baseline
+            repo: wakewon/macrdp
+            sha: 92f7de46ff7bf8a4a247fb9c473e04a78571d103
+          - version: experiment
+            repo: kevinswiber/macrdp
+            sha: df859a943e6309ab0f8c2401d0d5d725a0d56a2c
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      RUSTFLAGS: '--cap-lints warn'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          repository: ${{ matrix.repo }}
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+          path: subject
+      - uses: actions-rust-lang/setup-rust-toolchain@46268bd060767258de96ed93c1251119784f2ab6
+        with:
+          toolchain: '1.95.0'
+          cache: false
+      - working-directory: subject
+        run: |
+          brew install freerdp pkgconf &
+          deps=$!
+          python3 ../verification/live/feedback.py ${{ matrix.version }}
+          cargo test --locked progressive -- --nocapture
+          wait "$deps"
+      - working-directory: subject
+        run: |
+          export PKG_CONFIG_PATH="$(brew --prefix freerdp)/lib/pkgconfig"
+          bash scripts/test-progressive-freerdp.sh
