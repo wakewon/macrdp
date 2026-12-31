@@ -360,3 +360,9 @@
 "Sharp text" = "清晰文字";
 "When the screen is still, text and interface details are sent again without compression, so they look crisp rather than slightly blurred. H.264 only; one-monitor sessions." = "屏幕静止时，以无损方式重新发送文字和界面细节，使其清晰而不模糊。仅限 H.264；仅限单显示器会话。";
 "Drag macrdp.app into the file picker" = "将 macrdp.app 拖入文件选择窗口";
+
+/* Personal build */
+"Optimize scrolling and Retina redraws" = "优化滚动和 Retina 重绘";
+"Low-latency H.264 encoding" = "低延迟 H.264 编码";
+"Open Mission Control with Ctrl+↑" = "按 Ctrl+↑ 打开调度中心";
+"Scroll in pixels instead of lines" = "按像素滚动";

@@ -347,6 +347,10 @@ private struct VideoTab: View {
                     Text(L("Sends compressed tiles to compatible clients. Requires H.264 video, one screen, BGRA capture and TCP video. Small text may look softer."))
                 }
                 .disabled(!model.progressiveAllowed)
+                Toggle(L("Optimize scrolling and Retina redraws"), isOn: model.motionBinding)
+                    .disabled(!model.progressiveBinding.wrappedValue)
+                Toggle(L("Low-latency H.264 encoding"), isOn: model.boolBinding("VT_LOW_LATENCY"))
+                    .disabled(!model.bool("ENABLE_H264", default: true))
             }
             Section(L("Bitrate")) {
                 Stepper(value: Binding(
@@ -503,12 +507,14 @@ private struct InputTab: View {
                     .font(.caption).foregroundColor(.secondary)
             }
             Section(L("Windows shortcuts")) {
+                Toggle(L("Open Mission Control with Ctrl+↑"), isOn: model.boolBinding("CTRL_UP_MISSION_CONTROL"))
                 Toggle(L("Remap Ctrl → Cmd (copy/paste etc.)"), isOn: model.boolBinding("MAP_CTRL_TO_CMD"))
                 if model.bool("MAP_CTRL_TO_CMD") {
                     ExcludeAppsView(model: model)
                 }
             }
             Section(L("Mouse")) {
+                Toggle(L("Scroll in pixels instead of lines"), isOn: model.boolBinding("PIXEL_SCROLL"))
                 Toggle(L("Reverse scroll direction"), isOn: model.boolBinding("REVERSE_SCROLL"))
                 Text(L("For a Mac with natural scrolling on, if remote scrolling comes out backwards."))
                     .font(.caption).foregroundColor(.secondary)

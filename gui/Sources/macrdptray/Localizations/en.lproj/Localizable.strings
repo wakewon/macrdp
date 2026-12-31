@@ -360,3 +360,9 @@
 "Sharp text" = "Sharp text";
 "When the screen is still, text and interface details are sent again without compression, so they look crisp rather than slightly blurred. H.264 only; one-monitor sessions." = "When the screen is still, text and interface details are sent again without compression, so they look crisp rather than slightly blurred. H.264 only; one-monitor sessions.";
 "Drag macrdp.app into the file picker" = "Drag macrdp.app into the file picker";
+
+/* Personal build */
+"Optimize scrolling and Retina redraws" = "Optimize scrolling and Retina redraws";
+"Low-latency H.264 encoding" = "Low-latency H.264 encoding";
+"Open Mission Control with Ctrl+↑" = "Open Mission Control with Ctrl+↑";
+"Scroll in pixels instead of lines" = "Scroll in pixels instead of lines";

@@ -2,6 +2,24 @@ import XCTest
 @testable import macrdptray
 
 final class ProgressiveTests: XCTestCase {
+    func testMotionPreferenceSurvivesIncompatibleVideoModes() {
+        let controller = AppController()
+        let model = SettingsModel(controller: controller, sample: ["ENABLE_H264": "1"])
+        XCTAssertTrue(model.motionBinding.wrappedValue)
+        XCTAssertFalse(model.isDirty)
+        model.motionBinding.wrappedValue = false
+        model.setBool("ENABLE_H264", false)
+        model.motionBinding.wrappedValue = true
+        XCTAssertEqual(model.draft["PROGRESSIVE_MOTION"], "0")
+        model.setBool("ENABLE_H264", true)
+        XCTAssertFalse(model.motionBinding.wrappedValue)
+        model.motionBinding.wrappedValue = true
+        model.setBool("CAPTURE_NV12", true)
+        XCTAssertFalse(model.motionBinding.wrappedValue)
+        model.setBool("CAPTURE_NV12", false)
+        XCTAssertTrue(model.motionBinding.wrappedValue)
+    }
+
     func testDailyDefaultAndSavedPreferenceSurviveTemporaryExclusion() {
         let controller = AppController()
         let model = SettingsModel(controller: controller, sample: ["ENABLE_UDP_MULTITRANSPORT": "1"])

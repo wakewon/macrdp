@@ -586,12 +586,30 @@ mod macos {
             stats.size_in_use
         }
 
-        /// Without its autorelease pool each read left hundreds of KB behind
-        /// for as long as the thread lived (hundreds of MB for these reads). The
-        /// bound is far from both results, since other tests allocate whole
-        /// frames (tens of MB) at the same time.
+        /// malloc_zone_statistics measures the whole process. Run the probe
+        /// alone so parallel frame allocations cannot look like cursor leaks.
         #[test]
         fn nscursor_reads_free_what_appkit_autoreleases() {
+            const CHILD: &str = "MACRDP_CURSOR_HEAP_CHILD";
+            if std::env::var_os(CHILD).is_none() {
+                let output = std::process::Command::new(std::env::current_exe().unwrap())
+                    .env(CHILD, "1")
+                    .args([
+                        "--exact",
+                        "cursor::macos::tests::nscursor_reads_free_what_appkit_autoreleases",
+                        "--nocapture",
+                    ])
+                    .output()
+                    .expect("run cursor heap probe");
+                // An exact filter matching zero tests also exits successfully.
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                assert!(
+                    output.status.success() && stderr.contains("cursor heap probe completed"),
+                    "cursor heap probe failed: {}\n{stderr}",
+                    String::from_utf8_lossy(&output.stdout),
+                );
+                return;
+            }
             const READS: usize = 1_000;
             for _ in 0..5 {
                 let _ = read_nscursor_bitmap();
@@ -605,6 +623,7 @@ mod macos {
                 grown < 100 * 1024 * 1024,
                 "{READS} cursor reads left {grown} bytes allocated"
             );
+            eprintln!("cursor heap probe completed: {grown} bytes");
         }
 
         #[test]

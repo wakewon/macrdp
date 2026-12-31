@@ -206,6 +206,15 @@ final class SettingsModel: ObservableObject {
             && !extra.contains { ["--no-h264", "--multi-monitor", "--capture-nv12", "--udp-migrate-egfx"].contains(String($0)) }
     }
 
+    var motionBinding: Binding<Bool> {
+        Binding(get: {
+            self.progressiveBinding.wrappedValue && self.bool("PROGRESSIVE_MOTION", default: true)
+        }, set: { enabled in
+            guard self.progressiveBinding.wrappedValue else { return }
+            self.setBool("PROGRESSIVE_MOTION", enabled)
+        })
+    }
+
     var progressiveBinding: Binding<Bool> {
         Binding(get: {
             self.progressiveAllowed &&

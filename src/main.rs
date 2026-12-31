@@ -946,6 +946,18 @@ struct Args {
     /// macOS-only.
     #[arg(long = "reverse-scroll")]
     reverse_scroll: bool,
+    /// Use continuous pixel units for remote wheel events.
+    #[arg(long)]
+    pixel_scroll: bool,
+    /// Let Ctrl+Up open Mission Control on the Mac.
+    #[arg(long)]
+    ctrl_up_mission_control: bool,
+    /// Retry binding when the selected local IP is temporarily unavailable.
+    #[arg(long, conflicts_with = "relay_socket")]
+    wait_for_address: bool,
+    /// Limit the awake assertion to active connections.
+    #[arg(long, conflicts_with = "allow_sleep")]
+    keep_awake_while_connected: bool,
 
     /// Keyboard layout to interpret the client's keystrokes as, for non-US
     /// clients. By default the layout is **auto-detected** from the client's
@@ -2901,6 +2913,18 @@ fn args_from_config_with_notes(path: &Path) -> Result<(Args, Vec<String>)> {
     if on("MAP_CTRL_TO_CMD", false) {
         argv.push("--map-ctrl-to-cmd".into());
     }
+    if on("WAIT_FOR_ADDRESS", false) {
+        argv.push("--wait-for-address".into());
+    }
+    if on("KEEP_AWAKE_WHILE_CONNECTED", false) {
+        argv.push("--keep-awake-while-connected".into());
+    }
+    if on("PIXEL_SCROLL", false) {
+        argv.push("--pixel-scroll".into());
+    }
+    if on("CTRL_UP_MISSION_CONTROL", false) {
+        argv.push("--ctrl-up-mission-control".into());
+    }
     if on("REVERSE_SCROLL", false) {
         argv.push("--reverse-scroll".into());
     }
@@ -3115,6 +3139,8 @@ fn args_from_config_with_notes(path: &Path) -> Result<(Args, Vec<String>)> {
             "MACRDP_BLANK_RECOVERY_MAX_CONSECUTIVE_DROPS",
         ),
         ("AUTO_RECONNECT", "MACRDP_AUTO_RECONNECT"),
+        ("PROGRESSIVE_MOTION", "MACRDP_PROGRESSIVE_MOTION"),
+        ("VT_LOW_LATENCY", "MACRDP_VT_LOW_LATENCY"),
         // USB-redirection read-ahead tunables (--enable-usb-redirection). These
         // are env-only, read via getenv() in usb_spike.m; bridging them lets the
         // webcam knobs be set from config.env instead of the plist's
@@ -3225,6 +3251,8 @@ fn args_from_config_with_notes(path: &Path) -> Result<(Args, Vec<String>)> {
 /// Bridged `config.env` keys that are on/off switches (see
 /// `args_from_config_with_notes`).
 const BRIDGED_ON_OFF_KEYS: &[&str] = &[
+    "PROGRESSIVE_MOTION",
+    "VT_LOW_LATENCY",
     "AUTO_RECONNECT",
     "BLANK_RECOVERY",
     "BLANK_RECOVERY_REACTIVATE",
@@ -3243,6 +3271,12 @@ const BRIDGED_ON_OFF_KEYS: &[&str] = &[
 /// "not looked up this time". A test keeps it equal to the keys the loader
 /// reads; add a new key here when the loader starts reading it.
 const CONFIG_KEYS: &[&str] = &[
+    "PROGRESSIVE_MOTION",
+    "VT_LOW_LATENCY",
+    "WAIT_FOR_ADDRESS",
+    "KEEP_AWAKE_WHILE_CONNECTED",
+    "PIXEL_SCROLL",
+    "CTRL_UP_MISSION_CONTROL",
     "ADAPTIVE_BITRATE",
     "ALT_BACKTICK_SWITCH",
     "ALT_Q_QUIT",
@@ -3917,7 +3951,7 @@ async fn async_main() -> Result<()> {
     let permission_activity = permissions::ActivityHook::default();
     #[cfg(target_os = "macos")]
     {
-        if !args.allow_sleep {
+        if !args.allow_sleep && !args.keep_awake_while_connected {
             let _ = prevent_sleep(if headless { "-ims" } else { "-dimsu" });
         }
         permissions::start(
@@ -4204,6 +4238,7 @@ async fn async_main() -> Result<()> {
         .with_session_layout(session_layout.clone())
         .with_lossless_text(lossless_text)
         .with_progressive(progressive_blocker.is_none())
+        .with_progressive_motion(config_bool::env("MACRDP_PROGRESSIVE_MOTION", true))
     });
 
     // On-change keyframes are off by default; --keyframe-on-change opts in.
@@ -4312,6 +4347,12 @@ async fn async_main() -> Result<()> {
         args.keyboard_layout.clone(),
         Some(keyboard_layout_klid.clone()),
     )?
+    .with_pixel_scroll(args.pixel_scroll)
+    .with_ctrl_up_mission_control(
+        args.ctrl_up_mission_control,
+        #[cfg(target_os = "macos")]
+        gfx.as_ref(),
+    )
     .with_active_monitors(active_monitors.clone());
     let release_handle = input_handler.release_handle();
     let cliprdr: Box<dyn ironrdp_server::CliprdrServerFactory> = {
@@ -4430,6 +4471,10 @@ async fn async_main() -> Result<()> {
     }
     if !headless {
         hooks.push(Box::new(display_awake::AwakeHook));
+    }
+    #[cfg(target_os = "macos")]
+    if args.keep_awake_while_connected {
+        hooks.push(Box::new(display_awake::SessionAwake::default()));
     }
     if args.virtual_display {
         hooks.push(Box::new(session_tracker));
@@ -4735,8 +4780,13 @@ async fn async_main() -> Result<()> {
     let mut tcp_source = match relay_source {
         Some(_) => None,
         None => Some(tcp_drop::TcpDropSource::new(
-            ironrdp_server::TcpConnectionSource::bind(args.bind)
-                .with_context(|| format!("bind {}", args.bind))?,
+            tcp_drop::bind_listener(
+                args.bind,
+                args.wait_for_address,
+                ironrdp_server::TcpConnectionSource::bind,
+            )
+            .await
+            .with_context(|| format!("bind {}", args.bind))?,
             tcp_drop,
         )),
     };
@@ -5072,6 +5122,25 @@ mod config_tests {
         assert_eq!(fs::read_to_string(&cache).unwrap(), "keep\n");
         assert_eq!(fs::read_to_string(&other).unwrap(), "2048x1536\n");
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn personal_session_options_are_opt_in() {
+        for enabled in [false, true] {
+            let body = if enabled {
+                "PIXEL_SCROLL=1\nCTRL_UP_MISSION_CONTROL=1\nWAIT_FOR_ADDRESS=1\nKEEP_AWAKE_WHILE_CONNECTED=1\n"
+            } else {
+                ""
+            };
+            let path = write_temp("personal_session", body);
+            let (a, notes) = args_from_config_with_notes(&path).unwrap();
+            assert!(notes.is_empty());
+            assert_eq!(a.pixel_scroll, enabled);
+            assert_eq!(a.ctrl_up_mission_control, enabled);
+            assert_eq!(a.wait_for_address, enabled);
+            assert_eq!(a.keep_awake_while_connected, enabled);
+            fs::remove_file(path).ok();
+        }
     }
 
     #[test]

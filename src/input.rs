@@ -108,6 +108,28 @@ impl MacInputHandler {
 }
 
 impl MacInputHandler {
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+    pub fn with_pixel_scroll(self, enabled: bool) -> Self {
+        #[cfg(target_os = "macos")]
+        {
+            lock_inner(&self.inner).pixel_scroll = enabled;
+        }
+        self
+    }
+
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+    pub fn with_ctrl_up_mission_control(
+        self,
+        enabled: bool,
+        #[cfg(target_os = "macos")] gfx: Option<&crate::h264::Gfx>,
+    ) -> Self {
+        #[cfg(target_os = "macos")]
+        if enabled {
+            lock_inner(&self.inner).ctrl_up = Some(macos::mission_control::Shortcut::new(gfx));
+        }
+        self
+    }
+
     /// --multi-monitor: share the cell the multi-monitor capture fills, so a
     /// pointer event goes to the monitor it lands on.
     #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
@@ -529,13 +551,22 @@ const SCROLL_UNITS_PER_LINE: i32 = 60;
 /// most 5 per event) and the new total. Whatever the cap cuts off is dropped,
 /// and a reversal starts from zero.
 fn scroll_lines(accum: i32, delta: i32) -> (i32, i32) {
+    scroll_steps(accum, delta, SCROLL_UNITS_PER_LINE, 5)
+}
+
+// Match the default Quartz line event's ten-point delta. A 120-unit notch
+// still moves two lines, but slow motion can advance one point at a time.
+fn scroll_pixels(accum: i32, delta: i32) -> (i32, i32) {
+    scroll_steps(accum, delta, SCROLL_UNITS_PER_LINE / 10, 50)
+}
+
+fn scroll_steps(accum: i32, delta: i32, units: i32, limit: i32) -> (i32, i32) {
     let accum = if delta != 0 && accum != 0 && (accum < 0) != (delta < 0) {
         delta
     } else {
         accum.saturating_add(delta)
     };
-    let lines = accum / SCROLL_UNITS_PER_LINE;
-    (lines.clamp(-5, 5), accum - lines * SCROLL_UNITS_PER_LINE)
+    ((accum / units).clamp(-limit, limit), accum % units)
 }
 
 /// One wheel unit in an ainput wheel value. FreeRDP's ainput channel sends
@@ -662,6 +693,43 @@ mod coord_tests {
         assert_eq!(wheel_delta(-3, true), 3);
         assert_eq!(wheel_delta(0, true), 0);
         assert_eq!(wheel_delta(i32::MIN, true), i32::MAX);
+    }
+
+    #[test]
+    fn pixel_scroll_preserves_small_deltas_and_notch_distance() {
+        let mut rest = 0;
+        let mut sum = 0;
+        for i in 1..=60 {
+            let (px, next) = super::scroll_pixels(rest, 2);
+            sum += px;
+            rest = next;
+            assert_eq!(sum, i / 3);
+        }
+        assert_eq!(sum, 20);
+        assert_eq!(super::scroll_pixels(5, -6), (-1, 0));
+        assert_eq!(super::scroll_pixels(0, -1235), (-50, -5));
+        assert_eq!(super::scroll_pixels(0, i32::MAX), (50, 1));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn pixel_scroll_event_is_continuous_on_both_axes() {
+        use core_graphics::event::{CGEvent, EventField, ScrollEventUnit};
+        use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
+        let source = CGEventSource::new(CGEventSourceStateID::CombinedSessionState).unwrap();
+        let event = CGEvent::new_scroll_event(source, ScrollEventUnit::PIXEL, 2, 1, -3, 0).unwrap();
+        assert_eq!(
+            event.get_integer_value_field(EventField::SCROLL_WHEEL_EVENT_IS_CONTINUOUS),
+            1
+        );
+        assert_eq!(
+            event.get_integer_value_field(EventField::SCROLL_WHEEL_EVENT_POINT_DELTA_AXIS_1),
+            1
+        );
+        assert_eq!(
+            event.get_integer_value_field(EventField::SCROLL_WHEEL_EVENT_POINT_DELTA_AXIS_2),
+            -3
+        );
     }
 
     #[test]
@@ -1238,6 +1306,7 @@ pub(crate) use macos::gather_windows_onto_display;
 
 #[cfg(target_os = "macos")]
 mod macos {
+    pub(super) mod mission_control;
     use std::collections::HashSet;
     use std::process::Command;
     use std::time::{Duration, Instant};
@@ -1541,6 +1610,8 @@ mod macos {
         click_left: Option<ClickState>,
         click_right: Option<ClickState>,
         click_middle: Option<ClickState>,
+        pub(super) pixel_scroll: bool,
+        pub(super) ctrl_up: Option<mission_control::Shortcut>,
         // Running remainder of raw wheel units not yet converted to a whole
         // line, carried across calls. See `scroll()` — without this, a
         // client that slices a gesture into many small per-event deltas
@@ -1679,6 +1750,8 @@ mod macos {
                 click_left: None,
                 click_right: None,
                 click_middle: None,
+                pixel_scroll: false,
+                ctrl_up: None,
                 scroll_v_accum: 0,
                 scroll_h_accum: 0,
                 ainput_v_rest: 0,
@@ -1885,6 +1958,13 @@ mod macos {
             // A Tab up of the old connection must not make the first
             // Synchronize of the next one a focus-in.
             self.focus_in = FocusIn::default();
+            self.scroll_v_accum = 0;
+            self.scroll_h_accum = 0;
+            self.ainput_v_rest = 0;
+            self.ainput_h_rest = 0;
+            if let Some(shortcut) = &mut self.ctrl_up {
+                shortcut.reset();
+            }
             if buttons.contains(&true) || !keys.is_empty() || !remapped.is_empty() || had_mods {
                 tracing::info!(
                     why,
@@ -2042,6 +2122,11 @@ mod macos {
             self.focus_in
                 .note_key(scancode, extended, down, monotonic_ms());
             self.num_lock.note_scancode(scancode, extended, down);
+            if let Some(shortcut) = &mut self.ctrl_up {
+                if shortcut.handle(scancode, extended, down, &self.mods) {
+                    return;
+                }
+            }
             // On Windows the Num Lock key only toggles Num Lock, so it posts
             // nothing to the Mac; Pause (Left Ctrl + 0x45) does not toggle it.
             if scancode == SCANCODE_NUM_LOCK && !extended {
@@ -2975,24 +3060,37 @@ mod macos {
             // 120-per-notch value). A flat per-event division
             // truncates almost every one of those to zero — scroll never
             // moves at all. Accumulate the raw delta across calls instead,
-            // and only emit whole lines once the running total crosses
-            // SCROLL_UNITS_PER_LINE (see `scroll_lines`).
+            // and emit whole lines (or points with --pixel-scroll).
             //
             // `--reverse-scroll` flips the direction first, so the
             // accumulator only ever sees the direction actually posted.
             let reverse = super::REVERSE_SCROLL.load(std::sync::atomic::Ordering::Relaxed);
             let vertical = super::wheel_delta(vertical, reverse);
             let horizontal = super::wheel_delta(horizontal, reverse);
-            let (v, v_accum) = super::scroll_lines(self.scroll_v_accum, vertical);
-            let (h, h_accum) = super::scroll_lines(self.scroll_h_accum, horizontal);
+            let step = if self.pixel_scroll {
+                static FIRST: std::sync::Once = std::sync::Once::new();
+                FIRST.call_once(|| tracing::info!("received first pixel-scroll wheel input"));
+                super::scroll_pixels
+            } else {
+                super::scroll_lines
+            };
+            let (v, v_accum) = step(self.scroll_v_accum, vertical);
+            let (h, h_accum) = step(self.scroll_h_accum, horizontal);
             self.scroll_v_accum = v_accum;
             self.scroll_h_accum = h_accum;
+            self.post_scroll(v, h, self.pixel_scroll);
+        }
+
+        fn post_scroll(&self, v: i32, h: i32, pixels: bool) {
+            let unit = if pixels {
+                ScrollEventUnit::PIXEL
+            } else {
+                ScrollEventUnit::LINE
+            };
             if v == 0 && h == 0 {
                 return;
             }
-            let Ok(ev) =
-                CGEvent::new_scroll_event(self.source.clone(), ScrollEventUnit::LINE, 2, v, h, 0)
-            else {
+            let Ok(ev) = CGEvent::new_scroll_event(self.source.clone(), unit, 2, v, h, 0) else {
                 return;
             };
             // Carry the held modifiers so Shift+scroll (horizontal in most apps)

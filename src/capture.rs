@@ -3921,18 +3921,28 @@ pub(crate) mod macos {
                     }
                 }
 
-                // Progressive can lose a surface while the desktop is static.
-                // SCK may deliver only idle notices, so repaint the last valid
-                // capture without waiting for the next pixel change.
-                if self.last_frame.is_some()
-                    && !self.pending_resize.has_pending()
-                    && self
-                        .gfx
-                        .as_ref()
-                        .is_some_and(|gfx| gfx.progressive_repaint_pending(self.was_suppressed))
-                {
-                    self.was_suppressed = false;
-                    self.send_held_frame(None);
+                // After negotiation a static desktop may have no more SCK
+                // samples. Repaint a confirmed surface from the retained
+                // capture, outside the legacy negotiation fallback.
+                if self.first_egfx_frame_sent && !self.pending_resize.has_pending() {
+                    if let (Some(gfx), Some(pb)) = (&self.gfx, &self.last_frame) {
+                        if gfx.retained_repaint_pending(self.was_suppressed) {
+                            self.was_suppressed = false;
+                            // An AVC idle retry must get past TCP ack pacing.
+                            // Follow it with the normal finite presentation flush.
+                            let avc = !gfx.progressive_active();
+                            self.flush_remaining = 0;
+                            match submit_to_gfx(gfx, pb, self.nv12, true, avc) {
+                                Ok(true) if avc => self.flush_remaining = self.flush_frames,
+                                Ok(_) => {}
+                                Err(error) => {
+                                    // The retained frame may be stale after a resize.
+                                    self.last_frame = None;
+                                    tracing::warn!(%error, "EGFX repaint failed");
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // While a flush burst OR a debounced resize is pending, don't
