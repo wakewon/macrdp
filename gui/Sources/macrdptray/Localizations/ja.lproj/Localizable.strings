@@ -10,7 +10,7 @@
 "Active clients will disconnect. Make sure you can finish setup on this Mac." = "現在のリモート接続が切断されます。この Mac で設定を完了できることを確認してください。";
 "Adaptive H.264 lowers the bitrate under congestion and returns to the ceiling as the link recovers. Progressive uses this value to pace updates. Large redraws can exceed it." = "自動調整を有効にすると、回線の混雑時に H.264 のビットレートが下がり、混雑が解消すると上限まで戻ります。Progressive はこの値で更新間隔を調整しますが、広い範囲を再描画すると上限を超えることがあります。";
 "Adaptive bitrate (lower under congestion)" = "混雑時にビットレートを自動で下げる";
-"Add app…" = "アプリを追加…";
+"Add App…" = "アプリを追加…";
 "Add macrdp.app" = "macrdp.app を追加";
 "Address" = "アドレス";
 "Advanced" = "詳細";
@@ -50,10 +50,10 @@
 "Check permissions" = "権限を確認";
 "Check that the server is running and try again." = "サーバの起動を確認してから、もう一度お試しください。";
 "Choose Apps limits control to selected apps and may block remote input." = "**「アプリを選択」** では選んだアプリしか操作できず、リモート入力が機能しない場合があります。";
-"Choose an app to keep Ctrl unmapped in" = "Ctrl を変換しないアプリを選択";
+"Choose an App to Keep Ctrl Unmapped In" = "Ctrl を変換しないアプリを選択";
 "Choose the USB trigger device" = "ドライバの読み込みに使う USB デバイスを選択";
 "Choose the scope" = "操作できる範囲を選択";
-"Clear list" = "リストを消去";
+"Clear List" = "リストを消去";
 "Click + and choose macrdp under Recently Requested." = "「＋」をクリックし、最近アクセスを要求したアプリから **macrdp** を選びます。";
 "Client" = "クライアント";
 "Close" = "閉じる";
@@ -88,7 +88,7 @@
 "Driver not installed" = "ドライバ未インストール";
 "Dutch" = "オランダ語";
 "Edit" = "編集";
-"Edit config.env directly…" = "config.env を直接編集…";
+"Edit config.env Directly…" = "config.env を直接編集…";
 "Enable a headless virtual display, detach the physical screen and turn on H.264 and the app switcher. Review Display and Media, then click Apply." = "仮想ディスプレイを作成し、Mac の画面を切り離して、H.264 とアプリ切り替え表示を有効にします。「ディスプレイ」と「メディア」の設定を確認してから「適用」をクリックしてください。";
 "Enable macrdp Camera…" = "macrdp Camera を有効にする…";
 "Enable microphone redirection and click Apply. In mstsc, select Local Resources → Remote audio → Settings → Record from this computer. In FreeRDP, use /microphone." = "マイクのリダイレクトを有効にして「適用」をクリックします。mstsc では「ローカル リソース → リモート オーディオ → 設定 → このコンピューターから録音する」を選びます。FreeRDP では /microphone を指定してください。";
@@ -118,12 +118,12 @@
 "Install failed" = "インストールできませんでした";
 "Install macrdp Microphone…" = "macrdp Microphone をインストール…";
 "Install macrdp.app first, then run this again." = "先に macrdp.app をインストールして、もう一度お試しください。";
-"Install smart-card handler…" = "スマートカードドライバをインストール…";
+"Install Smart-Card Handler…" = "スマートカードドライバをインストール…";
 "Installer not found" = "インストーラが見つかりません";
 "It no longer appears as an input device." = "入力デバイスの一覧に表示されなくなりました。";
 "Italian" = "イタリア語";
 "Keep Ctrl unmapped in these apps (e.g. editors with an embedded terminal, so Ctrl+C stays SIGINT). Standalone terminals are auto-excluded." = "次のアプリでは Ctrl の割り当てを変えません。例えばエディタ内のターミナルで Ctrl+C を押すと従来どおり SIGINT を送信できます。単体のターミナルアプリは自動的に除外されます。";
-"Keep default trigger" = "デフォルト設定を維持";
+"Keep Default Trigger" = "デフォルト設定を維持";
 "Keep local screen on" = "Mac の画面をオンのままにする";
 "Keep macrdp.app and the controller in the same folder." = "macrdp.app とコントローラを同じフォルダに入れてください。";
 "Keyboard" = "キーボード";
@@ -140,7 +140,7 @@
 "Lock while away (experimental)" = "離席時にロック（試験中）";
 "Login failed — check the account password" = "ログインできません。アカウントのパスワードを確認してください";
 "Make the remote display the main one while connected" = "接続中はリモート画面をメインにする";
-"Measures round-trip time and bandwidth (a short burst at login, then small probes) and reports them to clients that show connection quality, such as mstsc and Windows App. Without it they can warn “Your network might be slow” on a fast network." = "ログイン時に短時間の通信を行い、その後は少量のデータで往復時間と帯域幅を測定し、mstsc や Windows App などに通知します。オフにすると、高速な回線でも速度低下の警告が出ることがあります。";
+"Measures round-trip time with small probes and bandwidth from large pictures, and reports them to clients that show connection quality, such as mstsc and Windows App. Without it they can warn “Your network might be slow” on a fast network." = "少量のデータで往復時間を、大きな画面の送信で帯域幅を測定し、mstsc や Windows App などに通知します。オフにすると、高速な回線でも速度低下の警告が出ることがあります。";
 "Media" = "メディア";
 "Memory" = "メモリ";
 "Microphone" = "マイク";
@@ -187,7 +187,7 @@
 "Re-enter Password…" = "パスワードを再入力…";
 "Recheck" = "再確認";
 "Redo" = "やり直す";
-"Refresh status" = "状態を更新";
+"Refresh Status" = "状態を更新";
 "Remap Ctrl → Cmd (copy/paste etc.)" = "Ctrl を Cmd に割り当てる（コピー、ペーストなど）";
 "Remote sign-in uses your Mac account." = "リモート接続には Mac のアカウントを使用します。";
 "RemoteFX Progressive for clients without H.264" = "H.264 非使用時に RemoteFX Progressive を使う";
@@ -227,9 +227,9 @@
 "Server running (PID %@)" = "サーバは実行中です（PID %@）";
 "Server stopped" = "サーバ停止中";
 "Set Account Password…" = "パスワードを設定…";
-"Set Up Remote Desktop preset" = "リモートデスクトップのプリセットを読み込む";
+"Set Up Remote Desktop Preset" = "リモートデスクトップのプリセットを読み込む";
+"Set Up macrdp" = "macrdp の設定";
 "Set Up…" = "設定…";
-"Set up macrdp" = "macrdp の設定";
 "Set up remote desktop" = "リモートデスクトップの設定";
 "Setup Guide…" = "設定ガイド…";
 "Share the desktop" = "デスクトップを共有";
@@ -287,7 +287,7 @@
 "Update Password" = "パスワードを更新";
 "Update macrdp Microphone to use this." = "macrdp Microphone を更新してください。";
 "Update macrdp Microphone…" = "macrdp Microphone を更新…";
-"Update smart-card handler…" = "スマートカードドライバを更新…";
+"Update Smart-Card Handler…" = "スマートカードドライバを更新…";
 "Update the Mac login password in your Keychain." = "キーチェーン内の Mac のログインパスワードを更新してください。";
 "Update the smart-card handler" = "スマートカードドライバをアップデート";
 "Update…" = "アップデート…";
@@ -313,7 +313,7 @@
 "macOS needs your approval for the camera extension. In System Settings → Privacy & Security, find the system software message for your developer and click Allow. Reconnect the client with webcam redirection enabled." = "カメラ機能拡張には承認が必要です。「システム設定 → プライバシーとセキュリティ」で該当する開発元のシステムソフトウェアに関するメッセージを探し、「許可」をクリックしてください。クライアントでカメラのリダイレクトを有効にして再接続してください。";
 "macrdp Camera enabled" = "macrdp Camera を有効にしました";
 "macrdp Settings" = "macrdp 設定";
-"macrdp now uses a more private connection to the smart-card driver. Update the driver to keep using redirected cards. macOS will ask for administrator approval once." = "macrdp とスマートカードドライバの通信でプライバシー保護が強化されました。カードのリダイレクトを引き続き使うにはドライバを更新してください。管理者の承認が 1 回必要です。";
+"This version of macrdp comes with an updated smart-card driver. Update the driver to keep using redirected cards. macOS will ask for administrator approval once." = "このバージョンの macrdp には更新されたスマートカードドライバが含まれています。カードのリダイレクトを引き続き使うにはドライバを更新してください。管理者の承認が 1 回必要です。";
 "macrdp server app" = "macrdp サーバアプリ";
 "macrdp uses your Mac account to verify RDP sign-ins. To start in the background, it stores your password in your login Keychain on this Mac only." = "macrdp は Mac のアカウントで RDP ログインを認証します。バックグラウンドで起動できるように、パスワードはこの Mac のログインキーチェーンにのみ保存されます。";
 "macrdp will listen on all interfaces (0.0.0.0), so other devices on your network can connect. Access still requires TLS and your macOS account password — enable only on a network you trust." = "macrdp はすべてのネットワークインターフェイス（0.0.0.0）で接続を待ち受け、同じネットワーク上のほかのデバイスからも接続できるようになります。接続には引き続き TLS と macOS のアカウントパスワードが必要です。信頼できるネットワークでのみ有効にしてください。";

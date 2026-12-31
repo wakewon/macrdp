@@ -7,7 +7,8 @@ packaging side, see [../packaging/README.md](../packaging/README.md).
 ## Full flag reference
 
 ```
---bind 0.0.0.0:3390       Listen address (3390 by default; 3389 needs root)
+--bind 0.0.0.0:3390       Listen address (CLI default 127.0.0.1:3390).
+                          Port 3389 works without root on macOS.
 --username NAME           Defaults to $USER
 --password PASS           Skip the interactive prompt (visible in `ps`)
 --password-file PATH      Read the password from a file (mode 600, owned by
@@ -460,7 +461,9 @@ appears, changes size or disappears. By default the primary monitor stays attach
 you stop the server or choose **Disconnect Virtual Display** in the controller menu while
 idle. The next client creates a display again. Extra client monitors last for one session.
 
-To hide the Mac's screens, use the bundled server and one of these modes.
+To go *fully* headless while a client is connected, pick one. In `config.env` the key is
+`PRIMARY_MODE` (`none`, `detach`, `capture` or `shield`); the older `CAPTURE_PRIMARY=1` is still
+read, as `capture`, when `PRIMARY_MODE` is unset or `none`.
 
 | PRIMARY_MODE | Flag | What happens on the Mac |
 | --- | --- | --- |
