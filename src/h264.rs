@@ -9131,9 +9131,7 @@ mod tests {
     #[test]
     fn progressive_requires_explicit_opt_in() {
         let gfx = gfx_with_context();
-        let mut handler = GfxHandler {
-            ctx: gfx.ctx.clone(),
-        };
+        let mut handler = gfx.handler();
         let caps = CapabilitySet::V10_4 {
             flags: CapabilitiesV104Flags::AVC_DISABLED,
         };
@@ -9145,9 +9143,7 @@ mod tests {
     #[test]
     fn progressive_off_preserves_avc_from_a_lower_capability_set() {
         let gfx = gfx_with_context();
-        let mut handler = GfxHandler {
-            ctx: gfx.ctx.clone(),
-        };
+        let mut handler = gfx.handler();
         let negotiated = CapabilitySet::V10_4 {
             flags: CapabilitiesV104Flags::AVC_DISABLED,
         };
@@ -9186,9 +9182,7 @@ mod tests {
     #[test]
     fn negotiated_avc_disabled_overrides_a_lower_caps_avc_signal() {
         let gfx = gfx_with_context();
-        let mut handler = GfxHandler {
-            ctx: gfx.ctx.clone(),
-        };
+        let mut handler = gfx.handler();
         let older = CapabilitySet::V10_3 {
             flags: CapabilitiesV103Flags::AVC_DISABLED,
         };

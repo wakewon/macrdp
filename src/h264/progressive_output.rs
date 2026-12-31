@@ -983,6 +983,7 @@ mod tests {
         let server =
             super::super::GraphicsPipelineServer::new(Box::new(super::super::GfxHandler {
                 ctx: Arc::new(Mutex::new(None)),
+                mac_client: Arc::default(),
             }));
         let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
         let output = Output::new(
