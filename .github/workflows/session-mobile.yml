@@ -1,8 +1,8 @@
-name: Session display and mobile preview
+name: Personal daily checks
 
 on:
   push:
-    branches: [codex/session-display-mobile]
+    branches: [personal/kevin-daily]
 
 permissions:
   contents: read
@@ -67,7 +67,7 @@ jobs:
       matrix:
         task: [test, package]
     steps:
-      - uses: step-security/harden-runner@9af89fc71515a100421586dfdb3dc9c984fbf411 # v2.19.4
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -84,7 +84,7 @@ jobs:
           cache: false
       - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
         with:
-          key: session-mobile-${{ matrix.task }}
+          key: personal-${{ matrix.task }}
           workspaces: |
             .
             ifd-handler
@@ -93,9 +93,20 @@ jobs:
         if: matrix.task == 'test'
         run: |
           cargo fmt --all -- --check
-          cargo test --locked
+          cargo test --locked -- --test-threads=4
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked progressive -- --nocapture
+
+      - name: Decode Progressive and ClearCodec fixtures with FreeRDP
+        if: matrix.task == 'test'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+        run: |
+          brew install freerdp pkgconf
+          export PKG_CONFIG_PATH="$(brew --prefix freerdp)/lib/pkgconfig"
+          pkg-config --exists freerdp3
+          scripts/test-progressive-freerdp.sh
 
       # WindowServer smoke test on a disposable GitHub-hosted Mac only.
       # No RDP service, capture grants or changes to the developer's Mac.
@@ -164,27 +175,13 @@ jobs:
           assert set(folder.glob("*")) == before, "the probe created server state"
           print("Two passive permission probes exited without launching the server.")
           PY
-      - name: Render dark and light previews for every bundled language
-        if: matrix.task == 'package'
-        run: |
-          controller="$RUNNER_TEMP/preview/macrdpController.app/Contents/MacOS/macrdptray"
-          "$controller" --render-setup "$RUNNER_TEMP/guide"
-          "$controller" --render-screenshots "$RUNNER_TEMP/guide"
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: matrix.task == 'package'
-        with:
-          name: setup-guide
-          path: ${{ runner.temp }}/guide/*.png
-          if-no-files-found: error
-          retention-days: 30
-
       # Use hdiutil directly to avoid interactive Finder automation in CI.
       # These ad-hoc builds lack USB and camera entitlements and notarization.
       - name: Make a disk image and checksum
         if: matrix.task == 'package'
         run: |
           stage="$RUNNER_TEMP/preview"
-          cp LICENSE-* docs/session-mobile.zh-CN.md "$stage/"
+          cp LICENSE-* docs/session-mobile.zh-CN.md docs/personal-kevin-daily.md "$stage/"
           ln -s /Applications "$stage/Applications"
           name="macrdp-arm64-adhoc-${GITHUB_SHA:0:12}.dmg"
           mkdir -p dist/preview
@@ -207,4 +204,4 @@ jobs:
           path: dist/preview/
           if-no-files-found: error
           compression-level: 0
-          retention-days: 30
+          retention-days: 1
