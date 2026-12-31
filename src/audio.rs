@@ -545,8 +545,8 @@ async fn capture_loop(
     // `SilenceGate`), per rate-log window.
     let mut silent_skipped: u64 = 0;
     let mut silence_gate = SilenceGate::default();
-    // A stream that delivers only zeros while the Mac plays sound is stale
-    // (see `audio_stale`); kept across rebuilds so the backoff holds.
+    // Probe each fresh stream for a stale binding. Keep the detector across
+    // rebuilds so the retry budget and backoff hold.
     let mut stale = crate::audio_stale::StaleSilence::default();
     let mut first_audible_logged = false;
 
@@ -571,6 +571,7 @@ async fn capture_loop(
             tokio::time::sleep(std::time::Duration::from_millis(backoff)).await;
             continue 'reconnect;
         }
+        stale.stream_started();
         debug!(my_gen, "audio capture started");
         // A fresh format line per (re)start doubles as a "stream healthy again"
         // marker in the log.
@@ -695,7 +696,7 @@ async fn capture_loop(
                 warn!(
                     my_gen,
                     attempt = stale.rebuilds(),
-                    "audio capture delivered only silence while the Mac is playing sound; \
+                    "audio capture delivered only silence during active output I/O, \
                      rebinding the capture stream"
                 );
                 continue 'reconnect;

@@ -1859,11 +1859,29 @@ fn ack_lag_limit(on_udp: bool, udp_limit: u64, tcp_limit: u64, flush: bool) -> u
     }
 }
 
+/// The touch handler can hint at a transition without retaining the graphics
+/// session or waiting for either a capture or an acknowledgment.
+#[cfg(target_os = "macos")]
+#[derive(Clone)]
+pub(crate) struct OverviewHint(std::sync::Weak<Mutex<Option<ConnectionContext>>>);
+
+#[cfg(target_os = "macos")]
+impl OverviewHint {
+    pub(crate) fn begin(&self) {
+        let Some(ctx) = self.0.upgrade() else { return };
+        let Ok(guard) = ctx.try_lock() else { return };
+        if let Some(output) = guard.as_ref().and_then(|ctx| ctx.progressive.as_ref()) {
+            output.begin_overview();
+        }
+    }
+}
+
 /// Cloneable factory + frame-submit handle. One clone is boxed into
 /// `RdpServer::builder().with_gfx_factory(...)`; another lives on the capture
 /// side as the `submit_bgra` entry point.
 #[derive(Clone)]
 pub struct Gfx {
+    progressive_motion: bool,
     progressive_allowed: bool,
     sender: Arc<Mutex<Option<mpsc::UnboundedSender<ServerEvent>>>>,
     ctx: Arc<Mutex<Option<ConnectionContext>>>,
@@ -2126,6 +2144,11 @@ struct FrameTiles<'a> {
 }
 
 impl Gfx {
+    #[cfg(target_os = "macos")]
+    pub(crate) fn overview_hint(&self) -> OverviewHint {
+        OverviewHint(Arc::downgrade(&self.ctx))
+    }
+
     /// --multi-monitor: share the connection's adopted monitor layout.
     pub fn with_session_layout(mut self, layout: crate::multi_monitor::SessionLayout) -> Self {
         self.session_layout = layout;
@@ -2359,6 +2382,7 @@ impl Gfx {
         }
         Self {
             progressive_allowed: false,
+            progressive_motion: false,
             sender: Arc::new(Mutex::new(None)),
             ctx: Arc::new(Mutex::new(None)),
             desktop_size,
@@ -2402,6 +2426,12 @@ impl Gfx {
             lossless_text: false,
             refine_job: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// Optional copy, compression and pacing for the Progressive path only.
+    pub fn with_progressive_motion(mut self, enabled: bool) -> Self {
+        self.progressive_motion = enabled;
+        self
     }
 
     /// Only enable this for a single BGRA surface on a reliable channel.
@@ -2698,6 +2728,12 @@ impl Gfx {
             }
             extra.last_throttle_ship = now;
         }
+        if let Some(encoder) = extra.encoder.as_mut() {
+            if let Some(delivered) = encoder.recover_output(extra.applied_bps)? {
+                extra.submitted.store(delivered, Ordering::Relaxed);
+                extra.need_keyframe = true;
+            }
+        }
         // Drop-to-latest, per encoder, as for the primary.
         let outstanding = extra
             .submitted
@@ -2780,9 +2816,11 @@ impl Gfx {
                         .ok_or_else(|| anyhow!("EGFX: server-event sender not set"))?;
                     ctx.progressive = Some(progressive_output::Output::new(
                         dims,
+                        self.progressive_motion,
                         self.bitrate_bps,
                         ctx.server_handle.clone(),
                         sender,
+                        ctx.refine.clone(),
                     ));
                     ctx.dims = dims;
                     ctx.need_keyframe = true;
@@ -3160,6 +3198,19 @@ impl Gfx {
                 if at_floor && ctx.adaptive_congested {
                     ctx.last_floor_fps_pass = now;
                     debug!("EGFX frame-rate floor active — capping fps (let a capture through)");
+                }
+            }
+            // A lost VT output has no corresponding ship completion. Repair
+            // before the throttle, or two losses can block every future frame.
+            if let Some(encoder) = ctx.encoder.as_mut() {
+                if !flush {
+                    encoder.note_fresh_capture();
+                }
+                let bps = share_bps(ctx.adaptive_target_bps, ctx.primary_share);
+                if let Some(delivered) = encoder.recover_output(bps)? {
+                    ctx.submitted.store(delivered, Ordering::Relaxed);
+                    ctx.need_keyframe = true;
+                    ctx.refine.lock().unwrap().on_new_encoder();
                 }
             }
             // Drop-to-latest throttle: if too many frames are still in the
@@ -4286,15 +4337,20 @@ impl Gfx {
         }
     }
 
-    /// A static screen may send no further samples after a client restore,
-    /// capability re-advertisement or manual resync. Re-submit the retained
-    /// capture once. A successful submit consumes need_keyframe.
-    pub(crate) fn progressive_repaint_pending(&self, resumed: bool) -> bool {
+    /// A static desktop may send no fresh samples after an AVC output
+    /// loss, a Progressive restore, capability re-advertisement or resync.
+    pub(crate) fn retained_repaint_pending(&self, resumed: bool) -> bool {
         let mut guard = self.ctx.lock().unwrap();
         let Some(ctx) = guard.as_mut() else {
             return false;
         };
-        if !ctx.is_ready || ctx.client_supports_avc || !ctx.progressive_allowed {
+        if !ctx.is_ready {
+            return false;
+        }
+        if ctx.client_supports_avc {
+            return ctx.encoder.as_ref().is_some_and(Encoder::needs_repaint);
+        }
+        if !ctx.progressive_allowed {
             return false;
         }
         ctx.need_keyframe |= resumed;
@@ -4873,6 +4929,21 @@ impl Gfx {
             .as_ref()
             .map(|c| Arc::as_ptr(&c.server_handle) as usize)
     }
+
+    #[cfg(test)]
+    pub(crate) fn frames_in_flight(&self) -> u32 {
+        // The ACK callback takes the pipeline lock before the context lock.
+        let server = self
+            .ctx
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .server_handle
+            .clone();
+        let count = server.lock().unwrap().frames_in_flight();
+        count
+    }
 }
 
 impl ironrdp_server::ConnectionHandler for Gfx {
@@ -5020,6 +5091,9 @@ impl GraphicsPipelineHandler for GfxHandler {
                 && ctx.progressive_allowed
                 && progressive_output::supported(negotiated)
             {
+                if ctx.is_ready {
+                    ctx.refine.lock().unwrap().on_pipeline_restart();
+                }
                 ctx.encoder = None;
                 ctx.surface_id = None;
                 ctx.start_clocks(Instant::now());
@@ -5073,7 +5147,7 @@ impl GraphicsPipelineHandler for GfxHandler {
             return true;
         };
         // The AVC-only path accepts a positive signal in any advertised
-        // set. Only Progressive-eligible sessions choose codecs using the
+        // set. Only opt-in sessions choose between codecs using the
         // negotiated set. V10.1 carries no AVC flag of its own.
         if ctx.progressive_allowed && !matches!(negotiated, CapabilitySet::V10_1) {
             ctx.client_supports_avc &= caps_indicate_avc(std::slice::from_ref(negotiated));
@@ -8692,6 +8766,43 @@ mod tests {
         assert!(ctx.epoch.elapsed() < gfx.blank_params.arm_delay);
     }
 
+    #[test]
+    fn lost_output_recovers_before_the_full_pipeline_throttle() {
+        let mut gfx = gfx_with_context();
+        gfx.tcp_max_frame_lag = 2;
+        let (w, h) = (320u16, 240u16);
+        let mut encoder = Encoder::new(w, h, 30, 1_000_000, 2.0).unwrap();
+        let rx = encoder.take_receiver().unwrap();
+        encoder.simulate_output_loss();
+        {
+            let mut guard = gfx.ctx.lock().unwrap();
+            let ctx = guard.as_mut().unwrap();
+            ctx.is_ready = true;
+            ctx.client_supports_avc = true;
+            ctx.surface_id = Some(1);
+            ctx.dims = (w, h);
+            ctx.encoder = Some(encoder);
+            ctx.need_keyframe = false;
+            ctx.egfx_acks_seen = true;
+            ctx.last_shipped_frame_id.store(5, Ordering::Relaxed);
+            ctx.submitted.store(2, Ordering::Relaxed);
+            ctx.shipped.store(0, Ordering::Relaxed);
+        }
+        assert!(gfx.retained_repaint_pending(false));
+        let stride = usize::from(w) * 4;
+        let bgra = vec![0; stride * usize::from(h)];
+        assert!(gfx.submit_bgra(&bgra, stride, true, true).unwrap());
+        let f = rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("recovery was throttled");
+        assert!(f.is_keyframe && f.parameter_sets.len() >= 2);
+        assert!(!gfx.retained_repaint_pending(false));
+        let guard = gfx.ctx.lock().unwrap();
+        let ctx = guard.as_ref().unwrap();
+        assert_eq!(ctx.submitted.load(Ordering::Relaxed), 1);
+        assert_eq!(ctx.shipped.load(Ordering::Relaxed), 0);
+    }
+
     /// The bug (live, 2026-12-01, Windows 10 mstsc): a drop was armed while the
     /// drop-to-latest throttle was dropping captures. The throttle returned
     /// first, so the drop never ran, and the counted attempt kept the detector
@@ -8983,7 +9094,7 @@ mod tests {
     }
 
     #[test]
-    fn disabled_progressive_declines_a_non_avc_client() {
+    fn progressive_requires_explicit_opt_in() {
         let gfx = gfx_with_context();
         let mut handler = GfxHandler {
             ctx: gfx.ctx.clone(),
@@ -9016,7 +9127,7 @@ mod tests {
         assert!(gfx.pipeline_ready());
         assert!(!gfx.egfx_declined());
         assert!(!gfx.progressive_active());
-        assert!(!gfx.progressive_repaint_pending(true));
+        assert!(!gfx.retained_repaint_pending(true));
         assert!(
             gfx.ctx
                 .lock()
@@ -9034,7 +9145,7 @@ mod tests {
         let gfx = gfx_with_context();
         gfx.ctx.lock().unwrap().as_mut().unwrap().is_ready = true;
         assert!(!gfx.progressive_active());
-        assert!(!gfx.progressive_repaint_pending(true));
+        assert!(!gfx.retained_repaint_pending(true));
     }
 
     #[test]
@@ -9063,7 +9174,7 @@ mod tests {
         handler.on_ready(&supported);
         assert!(gfx.pipeline_ready());
         assert!(gfx.progressive_active());
-        assert!(gfx.progressive_repaint_pending(false));
+        assert!(gfx.retained_repaint_pending(false));
     }
 
     /// After the graphics channel closes the client no longer shows our

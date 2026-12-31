@@ -664,6 +664,7 @@ impl Refine {
     /// A new encoder starts its time stamps again: frames of the old one that
     /// still wait are forgotten, and the next frame repaints everything.
     pub fn on_new_encoder(&mut self) {
+        self.last_encoded = false;
         self.resets += 1;
         self.queued.clear();
         self.dirty.mark_all();

@@ -9,16 +9,14 @@
 //! settling the displays). macrdp drops all-zero audio (`SilenceGate`), so the
 //! client got no sound at all.
 //!
-//! Zeros alone prove nothing: a Mac that plays nothing also delivers zeros. So
-//! the detector only acts when CoreAudio says some process is playing to the
-//! default output device. Then a stream that has delivered only zeros for
-//! [`ZERO_WINDOW`] is rebuilt, with a backoff and a cap per connection so a
-//! source that plays digital silence can't make it rebuild in a loop.
+//! CoreAudio can report active output I/O even during digital silence. Only
+//! probe a stream until it delivers its first nonzero sample. Require active
+//! output observations spanning [`ZERO_WINDOW`] while it delivers zeros, and
+//! bound retries in case the device stays busy without producing sound.
 
 use std::time::{Duration, Instant};
 
-/// How long a stream may deliver only zeros, while something plays, before it
-/// counts as stale.
+/// How long output I/O must stay active while a new stream delivers only zeros.
 pub const ZERO_WINDOW: Duration = Duration::from_millis(1500);
 
 /// CoreAudio is asked at most this often while zeros keep coming.
@@ -34,54 +32,70 @@ const BACKOFF_MAX: Duration = Duration::from_secs(30);
 /// Per-connection state of the detector.
 #[derive(Debug, Default)]
 pub struct StaleSilence {
-    zero_since: Option<Instant>,
+    received_nonzero: bool,
+    active_since: Option<Instant>,
     last_query: Option<Instant>,
     rebuilds: u32,
     next_allowed: Option<Instant>,
 }
 
 impl StaleSilence {
+    /// Each new SCStream must prove its own binding works. Keep the retry
+    /// budget and backoff across restarts until we actually get audio.
+    pub fn stream_started(&mut self) {
+        self.received_nonzero = false;
+        self.active_since = None;
+    }
+
     /// Rebuilds done since audible audio last arrived.
     pub fn rebuilds(&self) -> u32 {
         self.rebuilds
     }
 
     /// Feeds one captured buffer. `all_zero`: every sample in it is zero.
-    /// `playing` is asked only when the answer matters, and returns whether
-    /// some process plays to the default output (`None`: unknown, treated as
-    /// not playing). Returns true when the stream should be rebuilt now.
+    /// `output_active` checks the default device's I/O state when needed.
+    /// Returns true when the stream should be rebuilt now.
     pub fn observe(
         &mut self,
         now: Instant,
         all_zero: bool,
-        playing: impl FnOnce() -> Option<bool>,
+        output_active: impl FnOnce() -> Option<bool>,
     ) -> bool {
+        if self.received_nonzero {
+            return false;
+        }
         if !all_zero {
-            self.zero_since = None;
+            self.received_nonzero = true;
+            self.active_since = None;
             self.rebuilds = 0;
             self.next_allowed = None;
             return false;
         }
-        let since = *self.zero_since.get_or_insert(now);
-        if now.duration_since(since) < ZERO_WINDOW || self.rebuilds >= MAX_REBUILDS {
+        if self.rebuilds >= MAX_REBUILDS {
             return false;
         }
-        if self.next_allowed.is_some_and(|t| now < t) {
-            return false;
-        }
-        if self
-            .last_query
-            .is_some_and(|t| now.duration_since(t) < QUERY_EVERY)
-        {
-            return false;
+        if let Some(last) = self.last_query {
+            let gap = now.duration_since(last);
+            if gap < QUERY_EVERY {
+                return false;
+            }
+            // A missed poll breaks the run of positive observations.
+            if gap >= QUERY_EVERY * 2 {
+                self.active_since = None;
+            }
         }
         self.last_query = Some(now);
-        if playing() != Some(true) {
+        if output_active() != Some(true) {
+            self.active_since = None;
+            return false;
+        }
+        let since = *self.active_since.get_or_insert(now);
+        if now.duration_since(since) < ZERO_WINDOW || self.next_allowed.is_some_and(|t| now < t) {
             return false;
         }
         self.rebuilds += 1;
         self.next_allowed = Some(now + backoff(self.rebuilds));
-        self.zero_since = None;
+        self.active_since = None;
         true
     }
 }
@@ -91,7 +105,7 @@ fn backoff(rebuilds: u32) -> Duration {
     (BACKOFF_BASE * factor).min(BACKOFF_MAX)
 }
 
-/// Whether some process is playing to the default output device right now
+/// Whether the default output device has active I/O, including digital silence
 /// (CoreAudio's `kAudioDevicePropertyDeviceIsRunningSomewhere`). `None` when
 /// CoreAudio can't say.
 #[cfg(target_os = "macos")]
@@ -180,6 +194,7 @@ mod tests {
         while t <= span {
             if d.observe(start + ms(t), true, || playing) {
                 out.push(t);
+                d.stream_started();
             }
             t += 20;
         }
@@ -200,21 +215,66 @@ mod tests {
         let mut d = StaleSilence::default();
         let t0 = Instant::now();
         assert!(feed_zeros(&mut d, t0, 60_000, Some(false)).is_empty());
-        assert!(feed_zeros(&mut d, t0, 60_000, None).is_empty());
+        assert!(feed_zeros(&mut d, t0 + ms(60_020), 60_000, None).is_empty());
     }
 
     #[test]
-    fn audible_audio_resets_the_window() {
+    fn output_starting_after_long_idle_needs_a_full_active_window() {
         let mut d = StaleSilence::default();
         let t0 = Instant::now();
-        for t in (0..1400).step_by(20) {
-            assert!(!d.observe(t0 + ms(t), true, || Some(true)));
+        assert!(feed_zeros(&mut d, t0, 59_980, Some(false)).is_empty());
+        assert_eq!(
+            feed_zeros(&mut d, t0 + ms(60_000), 1600, Some(true)),
+            vec![1500]
+        );
+    }
+
+    #[test]
+    fn idle_or_unknown_output_breaks_the_active_window() {
+        let t0 = Instant::now();
+        for poll in [Some(false), None] {
+            let mut d = StaleSilence::default();
+            assert!(feed_zeros(&mut d, t0, 1000, Some(true)).is_empty());
+            assert!(!d.observe(t0 + ms(1500), true, || poll));
+            assert_eq!(
+                feed_zeros(&mut d, t0 + ms(2000), 1600, Some(true)),
+                vec![1500]
+            );
         }
+    }
+
+    #[test]
+    fn a_missed_poll_breaks_the_active_window() {
+        let mut d = StaleSilence::default();
+        let t0 = Instant::now();
+        assert!(feed_zeros(&mut d, t0, 1000, Some(true)).is_empty());
+        // No buffer arrived for the 1500 ms observation.
+        assert_eq!(
+            feed_zeros(&mut d, t0 + ms(2000), 1600, Some(true)),
+            vec![1500]
+        );
+    }
+
+    #[test]
+    fn a_healthy_stream_can_go_quiet_while_the_device_stays_busy() {
+        let mut d = StaleSilence::default();
+        let t0 = Instant::now();
+        assert!(feed_zeros(&mut d, t0, 1380, Some(true)).is_empty());
         assert!(!d.observe(t0 + ms(1400), false, || Some(true)));
-        // The window starts again after the audible buffer.
-        assert!(!d.observe(t0 + ms(1420), true, || Some(true)));
-        assert!(!d.observe(t0 + ms(2900), true, || Some(true)));
-        assert!(d.observe(t0 + ms(2920), true, || Some(true)));
+        assert!(feed_zeros(&mut d, t0 + ms(1420), 600_000, Some(true)).is_empty());
+        assert_eq!(d.rebuilds(), 0);
+    }
+
+    #[test]
+    fn a_new_stream_does_not_inherit_the_previous_active_window() {
+        let mut d = StaleSilence::default();
+        let t0 = Instant::now();
+        assert!(feed_zeros(&mut d, t0, 1480, Some(true)).is_empty());
+        d.stream_started();
+        assert_eq!(
+            feed_zeros(&mut d, t0 + ms(1500), 1600, Some(true)),
+            vec![1500]
+        );
     }
 
     #[test]
@@ -243,6 +303,7 @@ mod tests {
         let later = t0 + ms(700_000);
         assert!(!d.observe(later, false, || Some(true)));
         assert_eq!(d.rebuilds(), 0);
+        d.stream_started();
         assert_eq!(feed_zeros(&mut d, later, 1600, Some(true)), vec![1500]);
     }
 
@@ -274,13 +335,8 @@ mod tests {
                 Some(false)
             });
         }
-        assert_eq!(asked, 0, "not before the window");
-        for t in (1500..3000).step_by(20) {
-            d.observe(t0 + ms(t), true, || {
-                asked += 1;
-                Some(false)
-            });
-        }
-        assert!(asked <= 3, "rate-limited: {asked}");
+        assert_eq!(asked, 3, "poll output every 500 ms until the first signal");
+        assert!(!d.observe(t0 + ms(1500), false, || unreachable!()));
+        assert!(!d.observe(t0 + ms(5000), true, || unreachable!()));
     }
 }

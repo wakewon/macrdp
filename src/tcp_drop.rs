@@ -34,6 +34,29 @@ use ironrdp_server::{ConnectionSource, IncomingConnection, TcpConnectionSource};
 use tokio::net::TcpStream;
 use tracing::{debug, info, warn};
 
+/// A login agent can start before a VPN interface gets its address. Keep
+/// the same process (and virtual display) and bind only to the original IP.
+/// An occupied port or a permission error still fails immediately.
+pub async fn bind_listener<T>(
+    addr: std::net::SocketAddr,
+    wait: bool,
+    mut bind: impl FnMut(std::net::SocketAddr) -> io::Result<T>,
+) -> io::Result<T> {
+    let mut waiting = false;
+    loop {
+        match bind(addr) {
+            Err(e) if wait && e.kind() == io::ErrorKind::AddrNotAvailable => {
+                if !waiting {
+                    info!(%addr, "waiting for the configured local address");
+                    waiting = true;
+                }
+                tokio::time::sleep(Duration::from_secs(3)).await;
+            }
+            result => return result,
+        }
+    }
+}
+
 /// The drop time when `TCP_DROP_SECS` is unset and the mode wants one.
 const DEFAULT_SECS: u64 = 10;
 
@@ -191,6 +214,47 @@ impl ConnectionSource for TcpDropSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn login_agent_retries_only_the_original_address_until_available() {
+        let addr = "192.0.2.42:3389".parse().unwrap();
+        let mut attempts = 0;
+        let start = tokio::time::Instant::now();
+        let bound = bind_listener(addr, true, |actual| {
+            assert_eq!(actual, addr);
+            attempts += 1;
+            if attempts < 3 {
+                Err(io::ErrorKind::AddrNotAvailable.into())
+            } else {
+                Ok(actual)
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(bound, addr);
+        assert_eq!(attempts, 3);
+        assert_eq!(start.elapsed(), Duration::from_secs(6));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn login_agent_never_masks_port_conflicts_or_permissions() {
+        use io::ErrorKind::*;
+        for (wait, kind) in [
+            (false, AddrNotAvailable),
+            (true, AddrInUse),
+            (true, PermissionDenied),
+        ] {
+            let mut attempts = 0;
+            let err = bind_listener("127.0.0.1:3390".parse().unwrap(), wait, |_| {
+                attempts += 1;
+                assert_eq!(attempts, 1);
+                Err::<(), _>(kind.into())
+            })
+            .await
+            .unwrap_err();
+            assert_eq!(err.kind(), kind);
+        }
+    }
 
     #[test]
     fn unset_follows_the_mode() {
