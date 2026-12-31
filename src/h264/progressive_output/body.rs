@@ -406,8 +406,8 @@ impl Body {
         const SAMPLE: usize = 16 * 1024;
         if redraw && raw.len() > current * 2 && raw.len() >= 2 * SAMPLE {
             let middle = raw.len() / 2;
-            if !compress::clear(&raw[middle..middle + SAMPLE])
-                .is_some_and(|sample| sample.len() * 2 < SAMPLE)
+            if compress::clear(&raw[middle..middle + SAMPLE])
+                .is_none_or(|sample| sample.len() * 2 >= SAMPLE)
             {
                 return 0;
             }
