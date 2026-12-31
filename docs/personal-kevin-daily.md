@@ -1,6 +1,6 @@
 # Personal daily build
 
-This branch starts at [wakewon's session and mobile preview](https://github.com/wakewon/macrdp/commit/5365abdfb491d0c5b9cc139b782b63823c6aa1da) and incorporates [upstream v1.0.1](https://github.com/clintcan/macrdp/tree/a261c51). Keep this integration separate from the preview branch and upstream pull requests.
+This branch starts at [wakewon's session and mobile preview](https://github.com/wakewon/macrdp/commit/5365abdfb491d0c5b9cc139b782b63823c6aa1da) and incorporates [upstream v1.0.2](https://github.com/clintcan/macrdp/tree/6a73002). Keep this integration separate from the preview branch and upstream pull requests.
 
 ## Contribution history
 
@@ -12,6 +12,12 @@ Reviewed [Kevin Swiber's iPad branch through 33feaf7](https://github.com/kevinsw
 - Integration here wires the new options into the existing configuration, permission checks, capture loop and localized controller. The existing virtual display lifetime, privacy controls, audio routing and ordinary two-finger gestures remain in place.
 
 Client-specific hardware video negotiation and exclusive audio, adaptive mirroring, window relocation and direct touch/Dock gesture remapping are excluded. They require a compatible client or would change local display, sound or gesture behavior.
+
+## Integration on v1.0.2
+
+The [listener readiness fix](https://github.com/clintcan/macrdp/pull/460) and [port documentation](https://github.com/clintcan/macrdp/pull/459) from Kevin Swiber are already in upstream. The iPad branch remains at the revision above.
+
+This build keeps display creation deferred until a session needs it. After disconnect, a retained desktop can return to the configured size if a local screen mirrors it and the size difference is large. A new or active capture takes precedence. The macOS client keeps H.264 blank recovery. The controller continues to report saving and restarting separately.
 
 ## Trying the build
 

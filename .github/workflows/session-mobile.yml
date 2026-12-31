@@ -46,7 +46,7 @@ jobs:
   controller:
     if: github.repository == 'wakewon/macrdp'
     name: Test languages, icons and setup guide
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -60,7 +60,7 @@ jobs:
   macos:
     if: github.repository == 'wakewon/macrdp'
     name: ${{ matrix.task }} (macOS arm64)
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -125,9 +125,11 @@ jobs:
         if: matrix.task == 'package'
         env:
           APP_DIR: ${{ runner.temp }}/preview
-          ICON_DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
           CODESIGN_IDENTITY: '-'
         run: |
+          # Use the runner's active Xcode for both Icon Composer and asset inspection.
+          export ICON_DEVELOPER_DIR="$(xcode-select -p)"
+          xcodebuild -version
           # Build the controller alongside the Rust server. Both write to
           # separate staging bundles. Wait for the Swift helpers before embedding.
           cargo build --release --locked &
