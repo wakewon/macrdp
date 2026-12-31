@@ -1936,7 +1936,7 @@ const _: () = assert!(AUTO_UNLOCK_MAX_SUBMISSIONS < 3);
 /// without touching the real shared [`AUTO_UNLOCK_SUBMISSIONS`] counter.
 fn try_reserve_submission(counter: &std::sync::atomic::AtomicU32, max: u32) -> bool {
     counter
-        .fetch_update(
+        .try_update(
             std::sync::atomic::Ordering::SeqCst,
             std::sync::atomic::Ordering::SeqCst,
             |n| (n < max).then_some(n + 1),
