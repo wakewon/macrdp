@@ -2501,6 +2501,7 @@ fn spawn_primary_overlay_watcher(
                         restore_gather_windows(physical);
                     }
                     *tracker.parked.lock().unwrap() = Some(parked);
+                    tracker.restore_parked_size();
                     offer = parked_display::Offer::publish();
                     info!("virtual display retained with local panels restored");
                 } else if connected && restore {
@@ -3988,6 +3989,10 @@ async fn async_main() -> Result<()> {
         Some(VdHidpiArg::On) => virtual_display::HidpiPolicy::On,
         Some(VdHidpiArg::Auto) => virtual_display::HidpiPolicy::Auto(client_scale_factor.clone()),
     };
+    if headless {
+        let scale = if vd_hidpi.capable() { 2 } else { 1 };
+        session_tracker.idle_size = configured_virtual_size.map(|(w, h)| (w, h, scale));
+    }
     let cert_dir = match args.cert_dir.clone() {
         Some(p) => p,
         None => default_cert_dir()?,
@@ -4219,6 +4224,8 @@ async fn async_main() -> Result<()> {
     // --multi-monitor: written by `MonitorLayoutHook` when a client connects.
     let session_layout: multi_monitor::SessionLayout = Arc::default();
     let active_monitors: multi_monitor::ActiveMonitors = Arc::default();
+    // Written by `MacClientHook` per connection, read by blank recovery.
+    let mac_client = Arc::new(std::sync::atomic::AtomicBool::new(false));
     #[cfg(target_os = "macos")]
     let gfx = args.enable_h264.then(|| {
         h264::Gfx::new(
@@ -4236,6 +4243,7 @@ async fn async_main() -> Result<()> {
             link_rtt_ms.clone(),
         )
         .with_session_layout(session_layout.clone())
+        .with_mac_client(mac_client.clone())
         .with_lossless_text(lossless_text)
         .with_progressive(progressive_blocker.is_none())
         .with_progressive_motion(config_bool::env("MACRDP_PROGRESSIVE_MOTION", true))
@@ -4485,6 +4493,7 @@ async fn async_main() -> Result<()> {
     hooks.push(Box::new(conn_hooks::KeyboardLayoutHook(
         keyboard_layout_klid,
     )));
+    hooks.push(Box::new(conn_hooks::MacClientHook(mac_client)));
     hooks.push(Box::new(conn_hooks::InputResetHook(
         input::modifier_reset_handle(),
     )));
